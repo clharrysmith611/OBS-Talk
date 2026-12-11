@@ -1,0 +1,74 @@
+// OBS-Talk Installer.rc : resources of OBS-Talk Installer.
+//
+#include "Resource.h"
+
+#define APSTUDIO_READONLY_SYMBOLS
+#ifndef APSTUDIO_INVOKED
+#include "targetver.h"
+#endif
+#define APSTUDIO_HIDDEN_SYMBOLS
+#include "windows.h"
+#include "commctrl.h"
+#undef APSTUDIO_HIDDEN_SYMBOLS
+#undef APSTUDIO_READONLY_SYMBOLS
+
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+/////////////////////////////////////////////////////////////////////////////
+//
+// Icon
+//
+
+// The installer's own icon (exe, title bar and taskbar). Placeholder copy of OBS-Talk's icon; replace
+// "OBS-Talk Installer.ico" to change it.
+IDI_INSTALLER           ICON                    "OBS-Talk Installer.ico"
+// Artwork shown in the installer window: OBS-Talk's own icon.
+IDI_ARTWORK             ICON                    "..\\OBS-Talk\\OBS-Talk.ico"
+
+/////////////////////////////////////////////////////////////////////////////
+//
+// Dialog
+//
+// One window with three pages of controls (options, progress, finish); InstallerApp.cpp shows the
+// controls of the current page. The banner on the left is drawn in DrawBanner.
+
+IDD_INSTALLER DIALOGEX 0, 0, 340, 204
+STYLE DS_SETFONT | DS_CENTER | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
+EXSTYLE WS_EX_APPWINDOW
+CAPTION "OBS-Talk Installer"
+FONT 9, "Segoe UI", 400, 0, 0x1
+BEGIN
+	CONTROL         "",IDC_BANNER,"Static",SS_OWNERDRAW,0,0,100,176
+	LTEXT           "Install OBS-Talk",IDC_TITLE,110,10,222,14,SS_NOPREFIX
+
+	// Options page
+	LTEXT           "This downloads the latest release of OBS-Talk from GitHub and installs it for your Windows account. No administrator rights are needed for the default folder.",IDC_OPT_INTRO,110,28,222,26,SS_NOPREFIX
+	CONTROL         "Checking GitHub for the latest version...",IDC_OPT_VERSION,"SysLink",WS_TABSTOP,110,56,222,10
+	LTEXT           "",IDC_OPT_EXISTING,110,68,222,18,SS_NOPREFIX
+	LTEXT           "Install &folder:",IDC_OPT_FOLDER_LABEL,110,88,222,8
+	EDITTEXT        IDC_OPT_FOLDER,110,98,168,14,ES_AUTOHSCROLL
+	PUSHBUTTON      "&Browse...",IDC_OPT_BROWSE,282,98,50,14
+	CONTROL         "<a>Use the default folder</a>",IDC_OPT_DEFAULT,"SysLink",WS_TABSTOP,110,114,222,10
+	AUTOCHECKBOX    "Create a &desktop shortcut",IDC_OPT_DESKTOP,110,130,222,10,WS_GROUP
+	AUTOCHECKBOX    "Add to the &Start menu",IDC_OPT_STARTMENU,110,143,222,10
+	AUTOCHECKBOX    "Start OBS-Talk &when I sign in to Windows",IDC_OPT_STARTUP,110,156,222,10
+
+	// Progress page
+	LTEXT           "",IDC_PROG_STATUS,110,44,222,10,SS_NOPREFIX
+	CONTROL         "",IDC_PROGRESS,"msctls_progress32",PBS_SMOOTH,110,58,222,10
+	LTEXT           "",IDC_PROG_DETAIL,110,72,222,10,SS_NOPREFIX
+
+	// Finish page
+	LTEXT           "",IDC_FIN_TEXT,110,30,222,84,SS_NOPREFIX
+	AUTOCHECKBOX    "&Run OBS-Talk now",IDC_FIN_RUN,110,122,222,10,WS_GROUP
+
+	// Button bar
+	CONTROL         "",IDC_SEPARATOR,"Static",SS_ETCHEDHORZ,0,176,340,1
+	LTEXT           "",IDC_FOOTER,8,186,150,8,SS_NOPREFIX | WS_DISABLED
+	DEFPUSHBUTTON   "&Install",IDOK,224,184,52,14,WS_GROUP
+	PUSHBUTTON      "Cancel",IDCANCEL,280,184,52,14
+END
+
+#ifndef APSTUDIO_INVOKED
+#include "OBS-Talk Installer.rc2"  // version information (not edited by Visual C++)
+#endif

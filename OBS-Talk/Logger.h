@@ -6,6 +6,7 @@
 // Extra lines of a multi-line message are indented by four spaces under their entry.
 // Entries older than 28 days (kRetentionDays) are removed when the app starts and once a day
 // while it keeps running. Unhandled exceptions and std::terminate are logged as CRIT.
+// Help > Copy Log to Clipboard copies the last 1 MB (ReadRecent) so a user can send it to us.
 //
 // =====================================================================================================
 // LOGGING RULES FOR ALL FUTURE EDITS (developers and GitHub Copilot: read and follow before editing)
@@ -65,6 +66,9 @@ namespace Logger
 	void Shutdown();
 	// Full path of the log file ("" before Initialize).
 	std::wstring LogPath();
+	// Reads at most the last 'maxBytes' of the log file into 'text', starting at a whole entry.
+	// 'truncated' is set when older entries were left out. Returns false and sets 'error' on failure.
+	bool ReadRecent(size_t maxBytes, std::wstring& text, bool& truncated, std::wstring& error);
 
 	// 'where' is the calling function (the LOG_* macros pass __FUNCTION__).
 	void Write(Level level, const char* where, const std::wstring& message);

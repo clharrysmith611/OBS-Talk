@@ -342,6 +342,99 @@ std::wstring LogPath()
 	return g_path;
 }
 
+bool ReadRecent(size_t maxBytes, std::wstring& text, bool& truncated, std::wstring& error)
+{
+	text.clear();
+	error.clear();
+	truncated = false;
+	if (g_path.empty())
+	{
+		error = L"The log file is not open.";
+		return false;
+	}
+
+	std::string data;
+	DWORD readError = 0;
+	const wchar_t* failedStep = nullptr;
+	// Shared lock: the daily cleanup cannot replace the file while it is being read.
+	AcquireSRWLockShared(&g_lock);
+	HANDLE h = CreateFileW(g_path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+						   nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+	if (h == INVALID_HANDLE_VALUE)
+	{
+		readError = GetLastError();
+		failedStep = L"open";
+	}
+	else
+	{
+		LARGE_INTEGER size{};
+		if (!GetFileSizeEx(h, &size))
+		{
+			readError = GetLastError();
+			failedStep = L"get the size of";
+		}
+		else
+		{
+			const ULONGLONG total = (ULONGLONG)size.QuadPart;
+			const ULONGLONG count = total < maxBytes ? total : maxBytes;
+			LARGE_INTEGER start{};
+			start.QuadPart = (LONGLONG)(total - count);
+			truncated = start.QuadPart > 0;
+			try { data.resize((size_t)count); }
+			catch (...) { data.clear(); }
+			DWORD read = 0;
+			if (data.size() != count)
+			{
+				readError = ERROR_NOT_ENOUGH_MEMORY;
+				failedStep = L"read";
+			}
+			else if (!data.empty() && (!SetFilePointerEx(h, start, nullptr, FILE_BEGIN) ||
+					 !ReadFile(h, data.data(), (DWORD)data.size(), &read, nullptr)))
+			{
+				readError = GetLastError();
+				failedStep = L"read";
+			}
+			else
+				data.resize(read);
+		}
+		CloseHandle(h);
+	}
+	ReleaseSRWLockShared(&g_lock);
+
+	if (failedStep)
+	{
+		error = std::wstring(L"Could not ") + failedStep + L" the log file " + g_path + L": " + Win32Error(readError);
+		LOG_ERROR(error);
+		return false;
+	}
+
+	// The cut may land inside an entry (or a UTF-8 character): start at the next entry's timestamp.
+	size_t begin = 0;
+	if (truncated)
+	{
+		begin = data.size();
+		for (size_t nl = data.find('\n'); nl != std::string::npos; nl = data.find('\n', nl + 1))
+		{
+			ULONGLONG ticks = 0;
+			if (ParseTimestamp(data.data() + nl + 1, data.size() - nl - 1, ticks))
+			{
+				begin = nl + 1;
+				break;
+			}
+		}
+	}
+	try { text = FromUtf8(data.substr(begin)); }
+	catch (...)
+	{
+		error = L"Not enough memory to read the log file.";
+		LOG_ERROR(error);
+		return false;
+	}
+	LOG_INFO(L"Read " + std::to_wstring(data.size() - begin) + L" bytes from the end of " + g_path +
+			 (truncated ? L" (older entries left out)" : L" (whole file)"));
+	return true;
+}
+
 void Write(Level level, const char* where, const std::wstring& message)
 {
 	if (!g_active) return;

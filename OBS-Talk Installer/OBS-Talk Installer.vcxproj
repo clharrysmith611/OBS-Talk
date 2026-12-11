@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+	<ProjectConfiguration Include="Debug|Win32">
+	  <Configuration>Debug</Configuration>
+	  <Platform>Win32</Platform>
+	</ProjectConfiguration>
+	<ProjectConfiguration Include="Release|Win32">
+	  <Configuration>Release</Configuration>
+	  <Platform>Win32</Platform>
+	</ProjectConfiguration>
+	<ProjectConfiguration Include="Debug|x64">
+	  <Configuration>Debug</Configuration>
+	  <Platform>x64</Platform>
+	</ProjectConfiguration>
+	<ProjectConfiguration Include="Release|x64">
+	  <Configuration>Release</Configuration>
+	  <Platform>x64</Platform>
+	</ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+	<VCProjectVersion>18.0</VCProjectVersion>
+	<Keyword>Win32Proj</Keyword>
+	<ProjectGuid>{9993f2f6-a191-4876-87be-8d60d34fd32c}</ProjectGuid>
+	<RootNamespace>OBSTalkInstaller</RootNamespace>
+	<WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+	<ConfigurationType>Application</ConfigurationType>
+	<PlatformToolset>v145</PlatformToolset>
+	<CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='Debug'" Label="Configuration">
+	<UseDebugLibraries>true</UseDebugLibraries>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='Release'" Label="Configuration">
+	<UseDebugLibraries>false</UseDebugLibraries>
+	<WholeProgramOptimization>true</WholeProgramOptimization>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="ExtensionSettings">
+  </ImportGroup>
+  <ImportGroup Label="Shared">
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets">
+	<Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <PropertyGroup Label="UserMacros" />
+  <PropertyGroup>
+	<!-- No spaces in the file name: it is published as a GitHub release asset. -->
+	<TargetName>OBS-Talk-Installer</TargetName>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+	<ClCompile>
+	  <WarningLevel>Level3</WarningLevel>
+	  <SDLCheck>true</SDLCheck>
+	  <ConformanceMode>true</ConformanceMode>
+	  <LanguageStandard>stdcpp20</LanguageStandard>
+	  <!-- Version.h (GitHub repository) and third_party\nlohmann\json.hpp are shared with OBS-Talk. -->
+	  <AdditionalIncludeDirectories>$(ProjectDir)..\OBS-Talk;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+	</ClCompile>
+	<ResourceCompile>
+	  <AdditionalIncludeDirectories>$(ProjectDir)..\OBS-Talk;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+	</ResourceCompile>
+	<Link>
+	  <SubSystem>Windows</SubSystem>
+	  <GenerateDebugInformation>true</GenerateDebugInformation>
+	  <!-- Runs without elevation; installs per user. Also stops Windows from guessing it needs admin rights. -->
+	  <UACExecutionLevel>AsInvoker</UACExecutionLevel>
+	</Link>
+	<Manifest>
+	  <EnableSegmentHeap>true</EnableSegmentHeap>
+	</Manifest>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Debug'">
+	<ClCompile>
+	  <PreprocessorDefinitions>_DEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+	  <RuntimeLibrary>MultiThreadedDebug</RuntimeLibrary>
+	</ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Release'">
+	<ClCompile>
+	  <FunctionLevelLinking>true</FunctionLevelLinking>
+	  <IntrinsicFunctions>true</IntrinsicFunctions>
+	  <PreprocessorDefinitions>NDEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+	  <!-- Static runtime: the installer must run on a PC without the VC++ redistributable. -->
+	  <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+	</ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Platform)'=='Win32'">
+	<ClCompile>
+	  <PreprocessorDefinitions>WIN32;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+	</ClCompile>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+	<ClInclude Include="framework.h" />
+	<ClInclude Include="GitHubRelease.h" />
+	<ClInclude Include="InstallerVersion.h" />
+	<ClInclude Include="Log.h" />
+	<ClInclude Include="Resource.h" />
+	<ClInclude Include="Setup.h" />
+	<ClInclude Include="targetver.h" />
+	<ClInclude Include="..\OBS-Talk\Version.h" />
+  </ItemGroup>
+  <ItemGroup>
+	<ClCompile Include="GitHubRelease.cpp" />
+	<ClCompile Include="InstallerApp.cpp" />
+	<ClCompile Include="Log.cpp" />
+	<ClCompile Include="Setup.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+	<ResourceCompile Include="OBS-Talk Installer.rc" />
+  </ItemGroup>
+  <ItemGroup>
+	<None Include="OBS-Talk Installer.rc2" />
+  </ItemGroup>
+  <ItemGroup>
+	<Image Include="OBS-Talk Installer.ico" />
+	<Image Include="..\OBS-Talk\OBS-Talk.ico" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ImportGroup Label="ExtensionTargets">
+  </ImportGroup>
+</Project>

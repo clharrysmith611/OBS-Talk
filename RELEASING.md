@@ -19,9 +19,27 @@ download `OBS-Talk.exe`, verifies it against `OBS-Talk.exe.sha256`, replaces its
    git push origin v1.0.1
    ```
 4. The **Release** workflow (GitHub > Actions) builds Release x64 and publishes the release with
-   `OBS-Talk.exe` and `OBS-Talk.exe.sha256`. It fails if the tag does not match `Version.h`.
+   `OBS-Talk.exe`, `OBS-Talk.exe.sha256` and `OBS-Talk-Installer.exe`. It fails if the tag does
+   not match `Version.h`.
 
 Installed copies pick the update up the next time they start.
+
+## Installer
+
+`OBS-Talk-Installer.exe` (project `OBS-Talk Installer`) is a small per-user installer that does not
+need administrator rights. It always installs the newest release, so it only needs rebuilding when
+the installer itself changes (its version is in `OBS-Talk Installer/InstallerVersion.h`). It:
+
+- downloads `OBS-Talk.exe` from the latest release and verifies it against `OBS-Talk.exe.sha256`;
+- installs to `%APPDATA%\OBS-Talk` by default (the user can pick another folder first);
+- optionally creates desktop and Start menu shortcuts and starts OBS-Talk at sign-in;
+- registers OBS-Talk in **Settings > Apps** (HKCU) with an uninstaller,
+  `OBS-Talk Uninstall.exe`, in the install folder. The uninstaller keeps settings, rules and logs
+  unless the user chooses to delete them. `OBS-Talk Uninstall.exe /quiet` uninstalls silently;
+- offers to start OBS-Talk when it finishes. Running it again repairs, updates or moves an
+  existing install.
+
+It logs to `%TEMP%\OBS-Talk Installer.log`.
 
 ## Notes
 

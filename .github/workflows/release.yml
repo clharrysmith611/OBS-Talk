@@ -2,7 +2,8 @@ name: Release
 
 # Builds OBS-Talk and publishes a GitHub release when a version tag (v1.2.3) is pushed.
 # The app's updater (OBS-Talk/Updater.cpp) downloads OBS-Talk.exe from the latest release and
-# verifies it against OBS-Talk.exe.sha256.
+# verifies it against OBS-Talk.exe.sha256. OBS-Talk-Installer.exe (the "OBS-Talk Installer" project)
+# is attached too; it downloads OBS-Talk.exe from the latest release the same way.
 
 on:
   push:
@@ -54,7 +55,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create '${{ github.ref_name }}' `
-            'x64/Release/OBS-Talk.exe' 'x64/Release/OBS-Talk.exe.sha256' `
+            'x64/Release/OBS-Talk.exe' 'x64/Release/OBS-Talk.exe.sha256' 'x64/Release/OBS-Talk-Installer.exe' `
             --title 'OBS-Talk ${{ steps.version.outputs.version }}' `
             --generate-notes `
             --latest

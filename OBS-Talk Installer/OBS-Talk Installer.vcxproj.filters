@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+	<Filter Include="Source Files">
+	  <UniqueIdentifier>{3D65AB6B-9C1C-4D92-BB2C-352DB83C6845}</UniqueIdentifier>
+	  <Extensions>cpp;c;cc;cxx;def;odl;idl;hpj;bat;asm;asmx</Extensions>
+	</Filter>
+	<Filter Include="Header Files">
+	  <UniqueIdentifier>{58738EFE-FB59-4B05-8CF3-90175EE2748D}</UniqueIdentifier>
+	  <Extensions>h;hh;hpp;hxx;hm;inl;inc;ipp;xsd</Extensions>
+	</Filter>
+	<Filter Include="Resource Files">
+	  <UniqueIdentifier>{81E32F01-C0D0-4DBA-A8FD-01438137C76D}</UniqueIdentifier>
+	  <Extensions>rc;ico;cur;bmp;dlg;rc2;rct;bin;rgs;gif;jpg;jpeg;jpe;resx;tiff;tif;png;wav;mfcribbon-ms</Extensions>
+	</Filter>
+  </ItemGroup>
+  <ItemGroup>
+	<ClInclude Include="framework.h">
+	  <Filter>Header Files</Filter>
+	</ClInclude>
+	<ClInclude Include="GitHubRelease.h">
+	  <Filter>Header Files</Filter>
+	</ClInclude>
+	<ClInclude Include="InstallerVersion.h">
+	  <Filter>Header Files</Filter>
+	</ClInclude>
+	<ClInclude Include="Log.h">
+	  <Filter>Header Files</Filter>
+	</ClInclude>
+	<ClInclude Include="Resource.h">
+	  <Filter>Header Files</Filter>
+	</ClInclude>
+	<ClInclude Include="Setup.h">
+	  <Filter>Header Files</Filter>
+	</ClInclude>
+	<ClInclude Include="targetver.h">
+	  <Filter>Header Files</Filter>
+	</ClInclude>
+	<ClInclude Include="..\OBS-Talk\Version.h">
+	  <Filter>Header Files</Filter>
+	</ClInclude>
+  </ItemGroup>
+  <ItemGroup>
+	<ClCompile Include="GitHubRelease.cpp">
+	  <Filter>Source Files</Filter>
+	</ClCompile>
+	<ClCompile Include="InstallerApp.cpp">
+	  <Filter>Source Files</Filter>
+	</ClCompile>
+	<ClCompile Include="Log.cpp">
+	  <Filter>Source Files</Filter>
+	</ClCompile>
+	<ClCompile Include="Setup.cpp">
+	  <Filter>Source Files</Filter>
+	</ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+	<ResourceCompile Include="OBS-Talk Installer.rc">
+	  <Filter>Resource Files</Filter>
+	</ResourceCompile>
+  </ItemGroup>
+  <ItemGroup>
+	<None Include="OBS-Talk Installer.rc2">
+	  <Filter>Resource Files</Filter>
+	</None>
+  </ItemGroup>
+  <ItemGroup>
+	<Image Include="OBS-Talk Installer.ico">
+	  <Filter>Resource Files</Filter>
+	</Image>
+	<Image Include="..\OBS-Talk\OBS-Talk.ico">
+	  <Filter>Resource Files</Filter>
+	</Image>
+  </ItemGroup>
+</Project>

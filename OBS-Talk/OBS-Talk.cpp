@@ -47,6 +47,7 @@ LRESULT CALLBACK    WndProc(HWND, UINT, WPARAM, LPARAM);
 INT_PTR CALLBACK    About(HWND, UINT, WPARAM, LPARAM);
 void                CreateControls(HWND);
 void                UpdateConnectionUi(HWND);
+void                CopyLogToClipboard(HWND);
 
 int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
                      _In_opt_ HINSTANCE hPrevInstance,
@@ -294,6 +295,10 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
                 LOG_INFO(L"User chose Help > Check for Updates");
                 Updater::CheckNow();
                 break;
+            case IDM_COPY_LOG:
+                LOG_INFO(L"User chose Help > Copy Log to Clipboard");
+                CopyLogToClipboard(hWnd);
+                break;
             case IDM_ABOUT:
                 LOG_DEBUG(L"User opened Help > About");
                 DialogBox(hInst, MAKEINTRESOURCE(IDD_ABOUTBOX), hWnd, About);
@@ -383,6 +388,83 @@ void UpdateConnectionUi(HWND hWnd)
         SetDlgItemTextW(hWnd, IDC_RECORD_BUTTON, L"Toggle Recording");
         SetDlgItemTextW(hWnd, IDC_RECORD_STATUS, L"Not connected to OBS");
     }
+}
+
+// Help > Copy Log to Clipboard: copies the newest 1 MB of the log so the user can paste it into an email.
+void CopyLogToClipboard(HWND hWnd)
+{
+    constexpr size_t MaxLogBytes = 1024 * 1024;
+    const wchar_t* title = L"Copy Log to Clipboard";
+
+    std::wstring log, error;
+    bool truncated = false;
+    if (!Logger::ReadRecent(MaxLogBytes, log, truncated, error))
+    {
+        MessageBoxW(hWnd, (L"OBS-Talk could not read its log file.\n\n" + error).c_str(), title, MB_OK | MB_ICONERROR);
+        return;
+    }
+
+    const std::wstring text = L"OBS-Talk " _CRT_WIDE(OBSTALK_VERSION_STRING) L" log: " + Logger::LogPath() +
+        (truncated ? L" (last 1 MB)" : L"") + L"\r\n\r\n" + log;
+    const SIZE_T bytes = (text.size() + 1) * sizeof(wchar_t);
+
+    HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, bytes);
+    if (!mem)
+    {
+        LOG_ERROR(L"GlobalAlloc of " + std::to_wstring(bytes) + L" bytes for the clipboard failed: " +
+            Logger::Win32Error(GetLastError()));
+        MessageBoxW(hWnd, L"There is not enough memory to copy the log.", title, MB_OK | MB_ICONERROR);
+        return;
+    }
+    void* p = GlobalLock(mem);
+    if (!p)
+    {
+        LOG_ERROR(L"GlobalLock for the clipboard failed: " + Logger::Win32Error(GetLastError()));
+        GlobalFree(mem);
+        MessageBoxW(hWnd, L"OBS-Talk could not copy the log to the clipboard.", title, MB_OK | MB_ICONERROR);
+        return;
+    }
+    memcpy(p, text.c_str(), bytes);
+    GlobalUnlock(mem);
+
+    DWORD err = 0;
+    const wchar_t* step = nullptr;
+    if (!OpenClipboard(hWnd))
+    {
+        err = GetLastError();
+        step = L"OpenClipboard";
+    }
+    else
+    {
+        if (!EmptyClipboard())
+        {
+            err = GetLastError();
+            step = L"EmptyClipboard";
+        }
+        else if (SetClipboardData(CF_UNICODETEXT, mem))
+            mem = nullptr;   // the clipboard owns it now
+        else
+        {
+            err = GetLastError();
+            step = L"SetClipboardData";
+        }
+        CloseClipboard();
+    }
+    if (mem)
+        GlobalFree(mem);
+
+    if (step)
+    {
+        LOG_ERROR(std::wstring(L"Copying the log to the clipboard failed: ") + step + L": " + Logger::Win32Error(err));
+        MessageBoxW(hWnd, L"OBS-Talk could not copy the log to the clipboard. Another program may be using "
+            L"the clipboard; please try again.", title, MB_OK | MB_ICONERROR);
+        return;
+    }
+
+    LOG_INFO(L"Copied " + std::to_wstring(text.size()) + L" characters of the log to the clipboard");
+    MessageBoxW(hWnd, (std::wstring(truncated ? L"The last 1 MB of the OBS-Talk log" : L"The OBS-Talk log") +
+        L" was copied to the clipboard.\n\nPaste it (Ctrl+V) into an email to send it to us.").c_str(),
+        title, MB_OK | MB_ICONINFORMATION);
 }
 
 // Message handler for about box.
