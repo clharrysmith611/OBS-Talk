@@ -19,8 +19,9 @@ namespace ClipsEngine
 	// The default constructs only (speech commands, recording rules), for Merge Defaults.
 	std::wstring DefaultRuleConstructs();
 
-	// Loads the rules file, creating it when it does not exist, and merges default constructs
-	// that are new since the last start (kDefaultRulesVersion). Call once at startup.
+	// Loads the rules file, creating it when it does not exist. When DefaultRuleConstructs() differs
+	// from the last merged defaults (e.g. after an update), merges them like Merge Defaults, saving
+	// and applying the result. Call once at startup.
 	void Initialize();
 	// Destroys the engine. Call when the application closes.
 	void Shutdown();

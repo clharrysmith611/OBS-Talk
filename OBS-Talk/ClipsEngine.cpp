@@ -39,9 +39,9 @@ namespace
 	std::map<std::wstring, std::wstring> g_stateFacts;  // relation -> fact kept by SetStateFact
 	std::function<bool(const std::string&, const std::string&)> g_obsRequest;
 
-	// Raise this whenever DefaultRuleConstructs() gains new constructs, so existing users get them
-	// once at the next start (ClipsRules.json "defaultRulesVersion").
-	constexpr int kDefaultRulesVersion = 1;
+	// When DefaultRuleConstructs() changes (for example after an update), its fingerprint no longer
+	// matches ClipsRules.json "defaultRulesHash" and the defaults are merged, saved and applied at start.
+	constexpr char kDefaultRulesHashKey[] = "defaultRulesHash";
 
 	HWND  g_editor = nullptr;
 	bool  g_dirty = false;
@@ -246,6 +246,20 @@ namespace
 	}
 
 	// ---- Settings (ClipsRules.json in the app data folder) -------------------
+
+	// FNV-1a 64-bit of the UTF-8 text: stable across builds, unlike std::hash.
+	std::string Fingerprint(const std::wstring& text)
+	{
+		uint64_t h = 1469598103934665603ULL;
+		for (unsigned char c : ToUtf8(text))
+		{
+			h ^= c;
+			h *= 1099511628211ULL;
+		}
+		char buf[17];
+		snprintf(buf, sizeof(buf), "%016llx", (unsigned long long)h);
+		return buf;
+	}
 
 	nlohmann::json LoadConfig()
 	{
@@ -566,35 +580,37 @@ void Initialize()
 	Reload(err);
 
 	nlohmann::json cfg = LoadConfig();
-	int version = 0;
-	try { version = cfg.value("defaultRulesVersion", 0); }
-	catch (...) { LOG_WARN(L"defaultRulesVersion in " + ConfigPath() + L" is not a number; treating it as 0"); }
-	if (version >= kDefaultRulesVersion)
+	const std::string hash = Fingerprint(DefaultRuleConstructs());
+	std::string savedHash;
+	if (auto it = cfg.find(kDefaultRulesHashKey); it != cfg.end() && it->is_string())
+		savedHash = it->get<std::string>();
+	if (savedHash == hash)
 		return;
 	if (existed)
 	{
 		if (!g_loadError.empty())
 		{
-			LOG_WARN(L"New default rules (version " + std::to_wstring(kDefaultRulesVersion) +
-					 L") not merged: the rules file has errors. They will be merged at the next start.");
+			LOG_WARN(L"The default rules changed but were not merged: the rules file has errors. "
+					 L"They will be merged at the next start.");
 			return;
 		}
-		LOG_INFO(L"Merging default rules version " + std::to_wstring(kDefaultRulesVersion) + L" (had version " +
-				 std::to_wstring(version) + L")");
+		LOG_INFO(L"The default rules changed (" + FromUtf8(savedHash.empty() ? "none" : savedHash) + L" -> " +
+				 FromUtf8(hash) + L"); merging, saving and applying them");
 		int added = 0, skipped = 0;
 		std::wstring mergeError;
 		if (!AddRules(DefaultRuleConstructs(), added, mergeError, true, &skipped))
 		{
-			AddLog(L"Could not merge the new default rules: " + mergeError, Logger::Level::Error);
+			AddLog(L"Could not merge the updated default rules: " + mergeError, Logger::Level::Error);
 			return;
 		}
-		AddLog(L"Added " + std::to_wstring(added) + L" new default rule(s); kept " + std::to_wstring(skipped) +
-			   L" existing item(s).");
+		AddLog(L"Default rules updated: added " + std::to_wstring(added) + L" new default rule(s); kept " +
+			   std::to_wstring(skipped) + L" existing item(s).");
 		if (!mergeError.empty())
 			AddLog(L"Default rules merge warnings: " + mergeError, Logger::Level::Warning);
 	}
 	cfg = LoadConfig();
-	cfg["defaultRulesVersion"] = kDefaultRulesVersion;
+	cfg[kDefaultRulesHashKey] = hash;
+	cfg.erase("defaultRulesVersion");
 	SaveConfig(cfg);
 }
 

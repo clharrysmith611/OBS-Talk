@@ -42,7 +42,7 @@ https://github.com/obsproject/obs-websocket/blob/master/docs/generated/protocol.
 |------|-------|
 | Default rules shipped with the app | `DefaultRuleConstructs()` in `OBS-Talk\ClipsEngine.cpp` |
 | Instructions comment at the top of a new rules file | `DefaultRulesText()` in `OBS-Talk\ClipsEngine.cpp` |
-| Default-rules version (auto-merge for existing users) | `kDefaultRulesVersion` in `OBS-Talk\ClipsEngine.cpp`; stored as `defaultRulesVersion` in `%APPDATA%\OBS-Talk\ClipsRules.json` |
+| Default-rules fingerprint (auto-merge for existing users) | `Fingerprint(DefaultRuleConstructs())` in `OBS-Talk\ClipsEngine.cpp`; stored as `defaultRulesHash` in `%APPDATA%\OBS-Talk\ClipsRules.json` |
 | `obs-request` CLIPS function, `ot_replace_fact` | `OBS-Talk\clips\obstalk_bridge.c` / `.h` |
 | `obs-request` handler (JSON parse, send) | `WM_CREATE` in `OBS-Talk\OBS-Talk.cpp` |
 | State facts from OBS (`obs-recording`) | `WM_APP_OBS_RECORDING` and `UpdateConnectionUi` in `OBS-Talk\OBS-Talk.cpp` |
@@ -87,7 +87,8 @@ Usually only `DefaultRuleConstructs()` changes; no C++ logic is needed.
 4. **Add it to `DefaultRuleConstructs()`** in its section (add a new `; ====` section header for a new area).
    Every CLIPS line is a `L"...\n"` literal; escape `"` as `\"` and `\` as `\\`. A CLIPS string containing
    `\"` therefore becomes `\\\"` in C++.
-5. **Bump `kDefaultRulesVersion`** by 1 so existing users get the new constructs at their next start.
+5. Nothing to bump: any change to `DefaultRuleConstructs()` is merged, saved and applied automatically for
+   existing users at their next start (e.g. after an update).
 6. If you add new facts or CLIPS functions, document them in the instructions comment in
    `DefaultRulesText()` and in the table above.
 7. **Build** (`run_build` on `OBS-Talk\OBS-Talk.vcxproj`) and **test the rules** (below).
@@ -109,8 +110,9 @@ Usually only `DefaultRuleConstructs()` changes; no C++ logic is needed.
 ## Existing users (merge behavior)
 
 - New installs get `DefaultRulesText()` (instructions + all default constructs) when the rules file is created.
-- Existing users get `DefaultRuleConstructs()` merged once at startup when `kDefaultRulesVersion` is higher
-  than the saved `defaultRulesVersion`, and also when they click **Merge Defaults** in the CLIPS Rules window.
+- Existing users get `DefaultRuleConstructs()` merged, saved and applied automatically at startup whenever its
+  text differs from the last merged defaults (fingerprint `defaultRulesHash`), e.g. after an update, and also
+  when they click **Merge Defaults** in the CLIPS Rules window.
 - The merge **skips any construct whose name already exists** in the user's file. Changing an existing
   `deffacts` or `defrule` therefore does **not** reach existing users; add new constructs with new names.
   If an existing default must change, tell the user they need **Restore Defaults** (replaces their file)

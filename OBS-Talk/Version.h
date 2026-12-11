@@ -3,7 +3,7 @@
 // Used by the C++ code, the VERSIONINFO resource in OBS-Talk.rc and the GitHub release workflow
 // (.github/workflows/release.yml), which refuses to publish a tag that does not match
 // OBSTALK_VERSION_STRING. To release an update: bump all four values below, commit, then push a
-// tag named "v" + OBSTALK_VERSION_STRING (for example v1.0.2). See RELEASING.md.
+// tag named "v" + OBSTALK_VERSION_STRING (for example v1.0.3). See RELEASING.md.
 //
 // Keep this file plain #defines so the resource compiler can read it.
 
@@ -11,8 +11,8 @@
 
 #define OBSTALK_VERSION_MAJOR 1
 #define OBSTALK_VERSION_MINOR 0
-#define OBSTALK_VERSION_PATCH 2
-#define OBSTALK_VERSION_STRING "1.0.2"
+#define OBSTALK_VERSION_PATCH 3
+#define OBSTALK_VERSION_STRING "1.0.3"
 
 // GitHub repository that publishes OBS-Talk releases; the updater checks its latest release.
 #define OBSTALK_GITHUB_OWNER "clharrysmith611"
