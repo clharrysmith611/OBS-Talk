@@ -75,6 +75,17 @@ namespace
 	bool g_reportNextResult = false;      // UI thread only: user asked while an automatic check ran
 	bool g_installing = false;            // UI thread only
 	std::wstring g_restartPath;           // UI thread only: updated exe to start on exit
+	std::function<void()> g_onStartupCheckDone;   // UI thread only: cleared once called
+
+	void FinishStartupCheck()
+	{
+		if (!g_onStartupCheckDone || !g_restartPath.empty())
+			return;
+		auto callback = std::move(g_onStartupCheckDone);
+		g_onStartupCheckDone = nullptr;
+		LOG_INFO(L"Startup update check finished and no update is being installed");
+		callback();
+	}
 
 	std::wstring FromUtf8(const std::string& s)
 	{
@@ -899,6 +910,39 @@ namespace
 		g_restartPath = target;
 		DestroyWindow(g_hWnd);
 	}
+
+	// Reports the check result and, if the user agrees, downloads and installs the update.
+	void HandleCheckResult(const ReleaseInfo& info, bool interactive)
+	{
+		if (!info.ok)
+		{
+			LOG_WARN(L"Update check failed: " + info.error);
+			if (interactive)
+			{
+				const std::wstring text = L"OBS-Talk could not check for updates.\n\n" + info.error;
+				MessageBoxW(g_hWnd, text.c_str(), L"Check for Updates", MB_OK | MB_ICONWARNING);
+			}
+			return;
+		}
+		if (!info.newer)
+		{
+			LOG_INFO(L"OBS-Talk is up to date (version " + CurrentVersion() + L")");
+			if (interactive)
+			{
+				const std::wstring text = L"You have the latest version of OBS-Talk (" + CurrentVersion() + L").";
+				MessageBoxW(g_hWnd, text.c_str(), L"Check for Updates", MB_OK | MB_ICONINFORMATION);
+			}
+			return;
+		}
+
+		if (!AskToInstall(info))
+		{
+			LOG_INFO(L"User chose not to install update " + info.version + L" now");
+			return;
+		}
+		LOG_INFO(L"User chose to install update " + info.version);
+		Install(info);
+	}
 }
 
 namespace Updater
@@ -928,9 +972,10 @@ namespace Updater
 		return true;
 	}
 
-	void Initialize(HWND mainWindow)
+	void Initialize(HWND mainWindow, std::function<void()> onStartupCheckDone)
 	{
 		g_hWnd = mainWindow;
+		g_onStartupCheckDone = std::move(onStartupCheckDone);
 #ifdef _DEBUG
 		LOG_INFO(L"Updater initialized (version " + CurrentVersion() + L"); Debug build, so no automatic update check");
 		StartThread(false, false);
@@ -938,6 +983,8 @@ namespace Updater
 		LOG_INFO(L"Updater initialized (version " + CurrentVersion() + L"); checking for updates in the background");
 		StartThread(true, false);
 #endif
+		if (!g_checking)
+			FinishStartupCheck();
 	}
 
 	void CheckNow()
@@ -963,38 +1010,13 @@ namespace Updater
 		if (g_thread.joinable())
 			g_thread.join();
 
-		if (!info->ok)
-		{
-			LOG_WARN(L"Update check failed: " + info->error);
-			if (interactive)
-			{
-				const std::wstring text = L"OBS-Talk could not check for updates.\n\n" + info->error;
-				MessageBoxW(g_hWnd, text.c_str(), L"Check for Updates", MB_OK | MB_ICONWARNING);
-			}
-			return;
-		}
-		if (!info->newer)
-		{
-			LOG_INFO(L"OBS-Talk is up to date (version " + CurrentVersion() + L")");
-			if (interactive)
-			{
-				const std::wstring text = L"You have the latest version of OBS-Talk (" + CurrentVersion() + L").";
-				MessageBoxW(g_hWnd, text.c_str(), L"Check for Updates", MB_OK | MB_ICONINFORMATION);
-			}
-			return;
-		}
-
-		if (!AskToInstall(*info))
-		{
-			LOG_INFO(L"User chose not to install update " + info->version + L" now");
-			return;
-		}
-		LOG_INFO(L"User chose to install update " + info->version);
-		Install(*info);
+		HandleCheckResult(*info, interactive);
+		FinishStartupCheck();
 	}
 
 	void Shutdown()
 	{
+		g_onStartupCheckDone = nullptr;
 		g_cancel = true;
 		CancelRequest();
 		if (g_thread.joinable())

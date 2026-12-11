@@ -1,6 +1,7 @@
 // ObsConnection.cpp : Automatic connection to OBS Studio, with progress shown in the main window's status bar.
 // At startup OBS-Talk writes the obs-websocket server settings it needs to OBS's config file, starts OBS if
-// it is not running, and then keeps trying to connect until it succeeds (and again whenever OBS restarts).
+// it is not running (once the update check is over, see StartObsIfNotRunning), and then keeps trying to
+// connect until it succeeds (and again whenever OBS restarts).
 // LOGGING: log config file I/O, OBS start, retries and connection changes here (see the rules in Logger.h).
 // Never log the OBS WebSocket password.
 
@@ -32,6 +33,7 @@ namespace
 	const UINT     kRetryMs = 3000;
 	const UINT     kSlowRetryMs = 15000;
 	const int      kFastRetries = 20;     // about a minute of quick retries while OBS starts
+	const wchar_t  kWaitingForObsText[] = L"OBS is not running. Waiting for OBS to start...";
 
 	enum class ConfigResult { Unchanged, Written, Failed };
 
@@ -43,11 +45,12 @@ namespace
 	bool          g_restartNeeded = false;   // OBS was already running when its WebSocket settings changed
 	DWORD         g_rejectedPid = 0;         // OBS process that rejected the password; wait for it to restart
 	bool          g_waitingForObs = false;   // OBS is not running
-	std::wstring  g_waitingText = L"OBS is not running. Waiting for OBS to start...";
+	std::wstring  g_waitingText = kWaitingForObsText;
 	int           g_failedAttempts = 0;
 	bool          g_configErrorLogged = false;
 	bool          g_wasConnected = false;    // OBS-Talk closes when OBS exits after this is set
 	bool          g_closeRequested = false;
+	bool          g_obsStartPending = false; // OBS was not running at startup; StartObsIfNotRunning starts it
 
 	std::string ToUtf8(const std::wstring& w)
 	{
@@ -385,6 +388,37 @@ void Initialize(HWND mainWnd, HWND statusBar, ObsWebSocket& obs)
 		return;
 	}
 
+	// Starting OBS waits for the update check: an update restarts OBS-Talk, which must not leave a
+	// freshly started OBS behind. RetryProc still connects if the user starts OBS meanwhile.
+	LOG_INFO(L"OBS is not running; it will be started after the OBS-Talk update check");
+	g_obsStartPending = true;
+	g_waitingForObs = true;
+	g_waitingText = L"Checking for OBS-Talk updates before starting OBS...";
+	SetStatus(g_waitingText);
+	ScheduleRetry(kRetryMs);
+}
+
+void StartObsIfNotRunning()
+{
+	if (!g_obsStartPending || g_shuttingDown || !g_main) return;
+	g_obsStartPending = false;
+	g_waitingText = kWaitingForObsText;
+	if (!IsIdle())
+	{
+		LOG_INFO(L"OBS was started while OBS-Talk checked for updates; not starting it again");
+		return;
+	}
+	if (const DWORD pid = FindObsProcess())
+	{
+		LOG_INFO(L"OBS was started while OBS-Talk checked for updates (process " + std::to_wstring(pid) + L"); connecting");
+		KillTimer(g_main, kRetryTimer);
+		g_waitingForObs = false;
+		StartConnect();
+		return;
+	}
+
+	KillTimer(g_main, kRetryTimer);
+	g_waitingForObs = false;
 	SetStatus(L"Starting OBS...");
 	if (StartObs())
 	{

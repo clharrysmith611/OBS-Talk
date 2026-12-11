@@ -224,7 +224,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
                 delete payload;
         };
         ObsConnection::Initialize(hWnd, g_hStatus, g_obs);
-        Updater::Initialize(hWnd);
+        Updater::Initialize(hWnd, [] { ObsConnection::StartObsIfNotRunning(); });
 
         // CLIPS rules send OBS requests with (obs-request "Type" ["{json}"]).
         ClipsEngine::SetObsRequestHandler([](const std::string& requestType, const std::string& jsonData)

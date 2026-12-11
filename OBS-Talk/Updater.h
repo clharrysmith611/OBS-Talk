@@ -1,6 +1,7 @@
 #pragma once
 
 #include <windows.h>
+#include <functional>
 #include <string>
 
 // Automatic updates from the GitHub releases of OBSTALK_GITHUB_OWNER/OBSTALK_GITHUB_REPO (Version.h).
@@ -21,7 +22,10 @@ namespace Updater
 	bool HandleCommandLine(int& exitCode);
 
 	// Removes files left by a previous update and starts the automatic check (Release builds only).
-	void Initialize(HWND mainWindow);
+	// onStartupCheckDone runs on the UI thread once the startup check is over and no update is being
+	// downloaded or installed (no update, update declined, check/download/install failed; right away in
+	// Debug builds). It does not run when an update was installed, because OBS-Talk then restarts.
+	void Initialize(HWND mainWindow, std::function<void()> onStartupCheckDone);
 	// Help > Check for Updates: checks now and always reports the result.
 	void CheckNow();
 	// Handles WM_APP_UPDATE_CHECKED.
