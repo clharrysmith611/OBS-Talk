@@ -1,0 +1,43 @@
+//
+// OBS-Talk.rc2 - resources Microsoft Visual C++ does not edit directly (version information).
+// The numbers come from Version.h; change them there.
+//
+
+#ifdef APSTUDIO_INVOKED
+#error this file is not editable by Microsoft Visual C++
+#endif //APSTUDIO_INVOKED
+
+#include "Version.h"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION OBSTALK_VERSION_MAJOR,OBSTALK_VERSION_MINOR,OBSTALK_VERSION_PATCH,0
+ PRODUCTVERSION OBSTALK_VERSION_MAJOR,OBSTALK_VERSION_MINOR,OBSTALK_VERSION_PATCH,0
+ FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+#ifdef _DEBUG
+ FILEFLAGS VS_FF_DEBUG
+#else
+ FILEFLAGS 0x0L
+#endif
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+ FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+	BLOCK "StringFileInfo"
+	BEGIN
+		BLOCK "040904b0"
+		BEGIN
+			VALUE "CompanyName", OBSTALK_GITHUB_OWNER
+			VALUE "FileDescription", "OBS-Talk"
+			VALUE "FileVersion", OBSTALK_VERSION_STRING
+			VALUE "InternalName", "OBS-Talk.exe"
+			VALUE "LegalCopyright", "Copyright (c) 2026"
+			VALUE "OriginalFilename", "OBS-Talk.exe"
+			VALUE "ProductName", "OBS-Talk"
+			VALUE "ProductVersion", OBSTALK_VERSION_STRING
+		END
+	END
+	BLOCK "VarFileInfo"
+	BEGIN
+		VALUE "Translation", 0x409, 1200
+	END
+END

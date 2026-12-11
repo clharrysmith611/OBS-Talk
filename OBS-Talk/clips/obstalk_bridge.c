@@ -1,0 +1,134 @@
+/* OBS-Talk bridge to CLIPS. Compiled as C so the CLIPS headers never meet the
+   Windows headers used by the C++ side. */
+#include <string.h>
+#include <ctype.h>
+#include "clips.h"
+#include "obstalk_bridge.h"
+
+typedef struct
+{
+   ot_text_fn errFn; void *errCtx;
+   ot_text_fn outFn; void *outCtx;
+} OtContext;
+
+/* CLIPS functions removed from every environment. (exit) would end OBS-Talk
+   at once, without saving anything. To allow one again, delete its line. */
+static const char *const kOtBlocked[] =
+{
+   "exit",
+   NULL
+};
+
+static bool OtErrQuery(Environment *env, const char *name, void *ctx)
+{
+   OtContext *c = (OtContext *) ctx;
+   return c->errFn && (strcmp(name, STDERR) == 0 || strcmp(name, STDWRN) == 0);
+}
+
+static void OtErrWrite(Environment *env, const char *name, const char *str, void *ctx)
+{
+   OtContext *c = (OtContext *) ctx;
+   if (str && c->errFn) c->errFn(c->errCtx, str);
+}
+
+static bool OtOutQuery(Environment *env, const char *name, void *ctx)
+{
+   OtContext *c = (OtContext *) ctx;
+   return c->outFn && (strcmp(name, STDOUT) == 0 || strcmp(name, "t") == 0);
+}
+
+static void OtOutWrite(Environment *env, const char *name, const char *str, void *ctx)
+{
+   OtContext *c = (OtContext *) ctx;
+   if (str && c->outFn) c->outFn(c->outCtx, str);
+}
+
+const char *ot_version(void)
+{
+   return VERSION_STRING;
+}
+
+void *ot_create(ot_text_fn errFn, void *errCtx, ot_text_fn outFn, void *outCtx)
+{
+   Environment *env = CreateEnvironment();
+   OtContext *c;
+   size_t i;
+   if (! env) return NULL;
+   c = (OtContext *) genalloc(env, sizeof(OtContext));
+   c->errFn = errFn; c->errCtx = errCtx; c->outFn = outFn; c->outCtx = outCtx;
+   AddRouter(env, "obstalk-errors", 40, OtErrQuery, OtErrWrite, NULL, NULL, NULL, c);
+   AddRouter(env, "obstalk-output", 30, OtOutQuery, OtOutWrite, NULL, NULL, NULL, c);
+   for (i = 0; kOtBlocked[i]; i++)
+	  RemoveUDF(env, kOtBlocked[i]);
+   return env;
+}
+
+void ot_destroy(void *env)
+{
+   if (env) DestroyEnvironment((Environment *) env);
+}
+
+int ot_load(void *env, const char *text)
+{
+   return LoadFromString((Environment *) env, text, SIZE_MAX) ? 1 : 0;
+}
+
+void ot_reset(void *env) { Reset((Environment *) env); }
+
+int ot_assert(void *env, const char *fact)
+{
+   return AssertString((Environment *) env, fact) != NULL;
+}
+
+long long ot_run(void *env, long long limit) { return Run((Environment *) env, limit); }
+
+int ot_eval_int(void *env, const char *expr, long long *out)
+{
+   CLIPSValue v;
+   if (Eval((Environment *) env, expr, &v) != EE_NO_ERROR || v.header->type != INTEGER_TYPE) return 0;
+   *out = v.integerValue->contents;
+   return 1;
+}
+
+typedef struct
+{
+   ot_text_fn fn; void *ctx;
+} OtOut;
+
+static bool OtConsoleQuery(Environment *env, const char *name, void *ctx)
+{
+   return strcmp(name, STDOUT) == 0 || strcmp(name, STDERR) == 0 ||
+		  strcmp(name, STDWRN) == 0 || strcmp(name, "t") == 0;
+}
+
+static void OtConsoleWrite(Environment *env, const char *name, const char *str, void *ctx)
+{
+   OtOut *o = (OtOut *) ctx;
+   if (str && o->fn) o->fn(o->ctx, str);
+}
+
+int ot_command(void *env, const char *cmd, ot_text_fn outFn, void *outCtx)
+{
+   Environment *e = (Environment *) env;
+   OtOut o;
+   CLIPSValue v;
+   int ok;
+   const char *p = cmd;
+   o.fn = outFn; o.ctx = outCtx;
+   /* Higher priority than the other routers, so all output shows in the console. */
+   AddRouter(e, "obstalk-console", 50, OtConsoleQuery, OtConsoleWrite, NULL, NULL, NULL, &o);
+   while (*p && isspace((unsigned char) *p)) p++;
+   if (strncmp(p, "(def", 4) == 0)
+	  ok = Build(e, p) == BE_NO_ERROR;
+   else
+	 {
+	  ok = Eval(e, p, &v) == EE_NO_ERROR;
+	  if (ok && v.header->type != VOID_TYPE)
+		{
+		 WriteCLIPSValue(e, STDOUT, &v);
+		 WriteString(e, STDOUT, "\n");
+		}
+	 }
+   DeleteRouter(e, "obstalk-console");
+   return ok;
+}

@@ -1,0 +1,407 @@
+// OBS-Talk.cpp : Defines the entry point for the application.
+//
+// LOGGING: Every edit to OBS-Talk must log all appropriate functions and events (startup, shutdown,
+// user actions, connections, state changes, file I/O and every failure) to the detailed log file
+// %APPDATA%\OBS-Talk\OBS-Talk.log with the LOG_* macros. Read the rules in Logger.h before editing.
+
+#include "framework.h"
+#include "OBS-Talk.h"
+#include "Logger.h"
+#include "ObsWebSocket.h"
+#include "ClipsEngine.h"
+#include "ObsConnection.h"
+#include "AudioSettings.h"
+#include "Updater.h"
+#include "Version.h"
+
+#include <commctrl.h>
+#include <memory>
+#include <string>
+
+#pragma comment(lib, "comctl32.lib")
+#pragma comment(linker, "\"/manifestdependency:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
+
+#define MAX_LOADSTRING 100
+
+// Messages posted from the ObsWebSocket worker thread; lParam is a heap-allocated std::wstring.
+#define WM_APP_OBS_CONNECTION       (WM_APP + 1)    // wParam = ObsWebSocket::ConnectionState
+#define WM_APP_OBS_RECORDING        (WM_APP + 2)    // wParam = recording active (0/1)
+#define WM_APP_OBS_REQUEST_FAILED   (WM_APP + 3)
+
+constexpr UINT_PTR RecordStatusTimer = 1;
+
+// Global Variables:
+HINSTANCE hInst;                                // current instance
+WCHAR szTitle[MAX_LOADSTRING];                  // The title bar text
+WCHAR szWindowClass[MAX_LOADSTRING];            // the main window class name
+HWND g_hWnd = nullptr;
+HWND g_hStatus = nullptr;                       // status bar along the bottom of the main window
+HFONT g_hFont = nullptr;
+ObsWebSocket g_obs;
+std::atomic<bool> g_closing{ false };
+
+// Forward declarations of functions included in this code module:
+ATOM                MyRegisterClass(HINSTANCE hInstance);
+BOOL                InitInstance(HINSTANCE, int);
+LRESULT CALLBACK    WndProc(HWND, UINT, WPARAM, LPARAM);
+INT_PTR CALLBACK    About(HWND, UINT, WPARAM, LPARAM);
+void                CreateControls(HWND);
+void                UpdateConnectionUi(HWND);
+
+int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
+                     _In_opt_ HINSTANCE hPrevInstance,
+                     _In_ LPWSTR    lpCmdLine,
+                     _In_ int       nCmdShow)
+{
+    UNREFERENCED_PARAMETER(hPrevInstance);
+    UNREFERENCED_PARAMETER(lpCmdLine);
+
+    // The log must start before anything else so startup problems are recorded.
+    Logger::Initialize();
+
+    int updateExitCode = 0;
+    if (Updater::HandleCommandLine(updateExitCode))
+    {
+        LOG_INFO(L"Update installer finished with code " + std::to_wstring(updateExitCode));
+        Logger::Shutdown();
+        return updateExitCode;
+    }
+
+    INITCOMMONCONTROLSEX icc = { sizeof(icc), ICC_BAR_CLASSES };
+    if (!InitCommonControlsEx(&icc))
+        LOG_ERROR(L"InitCommonControlsEx failed; the status bar may be missing");
+
+    // Initialize global strings
+    LoadStringW(hInstance, IDS_APP_TITLE, szTitle, MAX_LOADSTRING);
+    LoadStringW(hInstance, IDC_OBSTALK, szWindowClass, MAX_LOADSTRING);
+    if (!MyRegisterClass(hInstance))
+        LOG_CRITICAL(L"Registering the main window class failed: " + Logger::Win32Error(GetLastError()));
+
+    // Perform application initialization:
+    if (!InitInstance (hInstance, nCmdShow))
+    {
+        LOG_CRITICAL(L"Initialization failed; OBS-Talk is closing.");
+        Logger::Shutdown();
+        return FALSE;
+    }
+
+    HACCEL hAccelTable = LoadAccelerators(hInstance, MAKEINTRESOURCE(IDC_OBSTALK));
+
+    MSG msg;
+
+    // Main message loop:
+    while (GetMessage(&msg, nullptr, 0, 0))
+    {
+        HWND micWnd = AudioSettings::Window();
+        if (!TranslateAccelerator(msg.hwnd, hAccelTable, &msg) && !IsDialogMessage(g_hWnd, &msg) &&
+            !(micWnd && IsDialogMessage(micWnd, &msg)))
+        {
+            TranslateMessage(&msg);
+            DispatchMessage(&msg);
+        }
+    }
+
+    LOG_INFO(L"Message loop ended; exit code " + std::to_wstring((int)msg.wParam));
+    Updater::RestartIfInstalled();
+    Logger::Shutdown();
+    return (int) msg.wParam;
+}
+
+
+
+//
+//  FUNCTION: MyRegisterClass()
+//
+//  PURPOSE: Registers the window class.
+//
+ATOM MyRegisterClass(HINSTANCE hInstance)
+{
+    WNDCLASSEXW wcex;
+
+    wcex.cbSize = sizeof(WNDCLASSEX);
+
+    wcex.style          = CS_HREDRAW | CS_VREDRAW;
+    wcex.lpfnWndProc    = WndProc;
+    wcex.cbClsExtra     = 0;
+    wcex.cbWndExtra     = 0;
+    wcex.hInstance      = hInstance;
+    wcex.hIcon          = LoadIcon(hInstance, MAKEINTRESOURCE(IDI_OBSTALK));
+    wcex.hCursor        = LoadCursor(nullptr, IDC_ARROW);
+    wcex.hbrBackground  = (HBRUSH)(COLOR_BTNFACE+1);
+    wcex.lpszMenuName   = MAKEINTRESOURCEW(IDC_OBSTALK);
+    wcex.lpszClassName  = szWindowClass;
+    wcex.hIconSm        = LoadIcon(wcex.hInstance, MAKEINTRESOURCE(IDI_SMALL));
+
+    return RegisterClassExW(&wcex);
+}
+
+//
+//   FUNCTION: InitInstance(HINSTANCE, int)
+//
+//   PURPOSE: Saves instance handle and creates main window
+//
+//   COMMENTS:
+//
+//        In this function, we save the instance handle in a global variable and
+//        create and display the main program window.
+//
+BOOL InitInstance(HINSTANCE hInstance, int nCmdShow)
+{
+   hInst = hInstance; // Store instance handle in our global variable
+
+   const DWORD style = WS_OVERLAPPEDWINDOW;
+   RECT rc = { 0, 0, 410, 100 };
+   AdjustWindowRect(&rc, style, TRUE);
+
+   HWND hWnd = CreateWindowW(szWindowClass, szTitle, style,
+      CW_USEDEFAULT, 0, rc.right - rc.left, rc.bottom - rc.top, nullptr, nullptr, hInstance, nullptr);
+
+   if (!hWnd)
+   {
+      LOG_CRITICAL(L"Creating the main window failed: " + Logger::Win32Error(GetLastError()));
+      return FALSE;
+   }
+   g_hWnd = hWnd;
+
+   // Make room for the status bar below the controls.
+   if (g_hStatus)
+   {
+      RECT sb;
+      GetWindowRect(g_hStatus, &sb);
+      RECT wr = { 0, 0, 410, 100 + (sb.bottom - sb.top) };
+      AdjustWindowRect(&wr, style, TRUE);
+      SetWindowPos(hWnd, nullptr, 0, 0, wr.right - wr.left, wr.bottom - wr.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+   }
+   LOG_INFO(L"Main window shown");
+
+   ShowWindow(hWnd, nCmdShow);
+   UpdateWindow(hWnd);
+
+   return TRUE;
+}
+
+//
+//  FUNCTION: WndProc(HWND, UINT, WPARAM, LPARAM)
+//
+//  PURPOSE: Processes messages for the main window.
+//
+//  WM_COMMAND  - process the application menu
+//  WM_PAINT    - Paint the main window
+//  WM_DESTROY  - post a quit message and return
+//
+//
+LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
+{
+    switch (message)
+    {
+    case WM_CREATE:
+        LOG_INFO(L"Main window created; starting the CLIPS engine and the OBS connection");
+        CreateControls(hWnd);
+        ClipsEngine::Initialize();
+        g_obs.OnConnectionChanged = [hWnd](ObsWebSocket::ConnectionState state, const std::wstring& text)
+        {
+            if (g_closing) return;
+            auto payload = new std::wstring(text);
+            if (!PostMessageW(hWnd, WM_APP_OBS_CONNECTION, (WPARAM)state, (LPARAM)payload))
+                delete payload;
+        };
+        g_obs.OnRecordStateChanged = [hWnd](bool active, const std::wstring& state)
+        {
+            if (g_closing) return;
+            auto payload = new std::wstring(state);
+            if (!PostMessageW(hWnd, WM_APP_OBS_RECORDING, active ? 1 : 0, (LPARAM)payload))
+                delete payload;
+        };
+        g_obs.OnRequestFailed = [hWnd](const std::string& requestType, const std::wstring& error)
+        {
+            if (g_closing) return;
+            auto payload = new std::wstring(std::wstring(requestType.begin(), requestType.end()) + L" failed: " + error);
+            if (!PostMessageW(hWnd, WM_APP_OBS_REQUEST_FAILED, 0, (LPARAM)payload))
+                delete payload;
+        };
+        ObsConnection::Initialize(hWnd, g_hStatus, g_obs);
+        Updater::Initialize(hWnd);
+        // TODO: When a SpeechRecognizer is created, call
+        // recognizer.SetInputDevice(AudioSettings::InputDeviceId()) before Start(), and again after the
+        // user saves a new microphone in File > Microphone (AudioSettings has no change notification yet).
+        break;
+    case WM_APP_OBS_CONNECTION:
+        {
+            std::unique_ptr<std::wstring> text(reinterpret_cast<std::wstring*>(lParam));
+            ObsConnection::OnStateChanged(static_cast<ObsWebSocket::ConnectionState>(wParam), *text);
+            UpdateConnectionUi(hWnd);
+        }
+        break;
+    case WM_APP_OBS_RECORDING:
+        {
+            std::unique_ptr<std::wstring> state(reinterpret_cast<std::wstring*>(lParam));
+            SetDlgItemTextW(hWnd, IDC_RECORD_STATUS, state->c_str());
+            SetDlgItemTextW(hWnd, IDC_RECORD_BUTTON, wParam ? L"Stop Recording" : L"Start Recording");
+        }
+        break;
+    case WM_APP_OBS_REQUEST_FAILED:
+        {
+            std::unique_ptr<std::wstring> text(reinterpret_cast<std::wstring*>(lParam));
+            // OBS accepts connections before it finishes starting; ask again until it is ready.
+            if (text->rfind(L"GetRecordStatus ", 0) == 0 && text->find(L"(code 207)") != std::wstring::npos)
+            {
+                LOG_INFO(L"OBS is still starting (code 207); asking for the record status again in 1 second");
+                SetDlgItemTextW(hWnd, IDC_RECORD_STATUS, L"Waiting for OBS to finish starting...");
+                SetTimer(hWnd, RecordStatusTimer, 1000, nullptr);
+                break;
+            }
+            SetDlgItemTextW(hWnd, IDC_RECORD_STATUS, text->c_str());
+        }
+        break;
+    case Updater::WM_APP_UPDATE_CHECKED:
+        Updater::OnMessage(wParam, lParam);
+        break;
+    case WM_TIMER:
+        if (wParam == RecordStatusTimer)
+        {
+            KillTimer(hWnd, RecordStatusTimer);
+            LOG_DEBUG(L"Asking OBS for the record status again");
+            g_obs.GetRecordStatus();
+        }
+        break;
+    case WM_SIZE:
+        if (g_hStatus)
+            SendMessageW(g_hStatus, WM_SIZE, 0, 0);
+        break;
+    case WM_COMMAND:
+        {
+            int wmId = LOWORD(wParam);
+            // Parse the menu selections:
+            switch (wmId)
+            {
+            case IDM_MICROPHONE:
+                LOG_INFO(L"User opened File > Microphone");
+                AudioSettings::OpenWindow(hWnd);
+                break;
+            case IDC_RECORD_BUTTON:
+                LOG_INFO(L"User clicked the recording button");
+                if (!g_obs.ToggleRecord())
+                {
+                    LOG_WARN(L"Cannot toggle recording: not connected to OBS");
+                    SetDlgItemTextW(hWnd, IDC_RECORD_STATUS, L"Not connected to OBS.");
+                }
+                break;
+            case IDC_CLIPS_BUTTON:
+                LOG_INFO(L"User opened the CLIPS Rules window");
+                ClipsEngine::OpenEditor(hWnd);
+                break;
+            case IDM_CHECK_UPDATES:
+                LOG_INFO(L"User chose Help > Check for Updates");
+                Updater::CheckNow();
+                break;
+            case IDM_ABOUT:
+                LOG_DEBUG(L"User opened Help > About");
+                DialogBox(hInst, MAKEINTRESOURCE(IDD_ABOUTBOX), hWnd, About);
+                break;
+            case IDM_EXIT:
+                LOG_INFO(L"User chose File > Exit");
+                if (ClipsEngine::ConfirmClose())
+                    DestroyWindow(hWnd);
+                else
+                    LOG_INFO(L"Exit cancelled by the user (unsaved CLIPS rules)");
+                break;
+            default:
+                return DefWindowProc(hWnd, message, wParam, lParam);
+            }
+        }
+        break;
+    case WM_PAINT:
+        {
+            PAINTSTRUCT ps;
+            BeginPaint(hWnd, &ps);
+            // TODO: Add any drawing code here...
+            EndPaint(hWnd, &ps);
+        }
+        break;
+    case WM_CLOSE:
+        LOG_INFO(L"Main window close requested");
+        if (ClipsEngine::ConfirmClose())
+            DestroyWindow(hWnd);
+        else
+            LOG_INFO(L"Close cancelled by the user (unsaved CLIPS rules)");
+        break;
+    case WM_DESTROY:
+        LOG_INFO(L"Main window closing; shutting down all subsystems");
+        g_closing = true;
+        Updater::Shutdown();
+        ObsConnection::Shutdown();
+        AudioSettings::Shutdown();
+        g_obs.Disconnect();
+        ClipsEngine::Shutdown();
+        if (g_hFont)
+            DeleteObject(g_hFont);
+        PostQuitMessage(0);
+        break;
+    default:
+        return DefWindowProc(hWnd, message, wParam, lParam);
+    }
+    return 0;
+}
+
+void CreateControls(HWND hWnd)
+{
+    NONCLIENTMETRICSW ncm = { sizeof(ncm) };
+    if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0))
+        g_hFont = CreateFontIndirectW(&ncm.lfMessageFont);
+
+    auto add = [hWnd](LPCWSTR cls, LPCWSTR text, DWORD style, DWORD exStyle, int x, int y, int w, int h, int id)
+    {
+        HWND ctl = CreateWindowExW(exStyle, cls, text, WS_CHILD | WS_VISIBLE | style,
+            x, y, w, h, hWnd, (HMENU)(INT_PTR)id, hInst, nullptr);
+        if (g_hFont)
+            SendMessageW(ctl, WM_SETFONT, (WPARAM)g_hFont, FALSE);
+        return ctl;
+    };
+
+    HWND record = add(L"BUTTON", L"Toggle Recording", WS_TABSTOP | BS_PUSHBUTTON, 0, 15, 15, 180, 36, IDC_RECORD_BUTTON);
+    EnableWindow(record, FALSE);
+
+    // Temporary entry point to the CLIPS rules window.
+    add(L"BUTTON", L"CLIPS Rules...", WS_TABSTOP | BS_PUSHBUTTON, 0, 215, 15, 180, 36, IDC_CLIPS_BUTTON);
+
+    add(L"STATIC", L"Recording:", 0, 0, 15, 66, 70, 20, IDC_STATIC);
+    add(L"STATIC", L"Not connected to OBS", SS_NOPREFIX | SS_ENDELLIPSIS, 0, 90, 66, 305, 20, IDC_RECORD_STATUS);
+
+    // OBS connection progress and errors are shown here by ObsConnection.
+    g_hStatus = CreateWindowExW(0, STATUSCLASSNAMEW, L"Starting...", WS_CHILD | WS_VISIBLE | SBARS_SIZEGRIP,
+        0, 0, 0, 0, hWnd, (HMENU)(INT_PTR)IDC_STATUS_BAR, hInst, nullptr);
+    if (!g_hStatus)
+        LOG_ERROR(L"Creating the status bar failed: " + Logger::Win32Error(GetLastError()));
+}
+
+void UpdateConnectionUi(HWND hWnd)
+{
+    const bool connected = ObsConnection::CurrentState() == ObsWebSocket::ConnectionState::Connected;
+    EnableWindow(GetDlgItem(hWnd, IDC_RECORD_BUTTON), connected);
+    if (!connected)
+    {
+        SetDlgItemTextW(hWnd, IDC_RECORD_BUTTON, L"Toggle Recording");
+        SetDlgItemTextW(hWnd, IDC_RECORD_STATUS, L"Not connected to OBS");
+    }
+}
+
+// Message handler for about box.
+INT_PTR CALLBACK About(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam)
+{
+    UNREFERENCED_PARAMETER(lParam);
+    switch (message)
+    {
+    case WM_INITDIALOG:
+        SetDlgItemTextW(hDlg, IDC_ABOUT_VERSION, L"OBS-Talk, Version " _CRT_WIDE(OBSTALK_VERSION_STRING));
+        return (INT_PTR)TRUE;
+
+    case WM_COMMAND:
+        if (LOWORD(wParam) == IDOK || LOWORD(wParam) == IDCANCEL)
+        {
+            EndDialog(hDlg, LOWORD(wParam));
+            return (INT_PTR)TRUE;
+        }
+        break;
+    }
+    return (INT_PTR)FALSE;
+}

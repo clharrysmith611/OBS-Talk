@@ -1,0 +1,1820 @@
+// ClipsEngine.cpp : CLIPS rules engine, rules editor window and CLIPS console.
+// LOGGING: every engine message (AddLog) is also written to the log file; log rules file I/O, editor and
+// console actions, and every failure as well (see the rules in Logger.h).
+
+#include "framework.h"
+#include "ClipsEngine.h"
+#include "Logger.h"
+
+#include <shlobj.h>
+#include <shellapi.h>
+#include <commdlg.h>
+#include <algorithm>
+#include <deque>
+#include <fstream>
+#include <set>
+#include <sstream>
+#include <vector>
+
+#include "clips/obstalk_bridge.h"
+#include "third_party/nlohmann/json.hpp"
+
+namespace ClipsEngine
+{
+namespace
+{
+	struct LogLine
+	{
+		SYSTEMTIME   time{};
+		std::wstring text;
+	};
+
+	void*        g_env = nullptr;                       // live CLIPS environment (obstalk_bridge)
+	std::wstring g_loadError = L"Rules not loaded yet.";
+	std::string  g_errText;                             // text the live engine wrote to its error/warning routers
+	std::string  g_outText;                             // partial line printed to t by the live engine's rules
+	std::deque<LogLine> g_log;                          // recent engine messages for the live view
+
+	HWND  g_editor = nullptr;
+	bool  g_dirty = false;
+	bool  g_loading = false;
+	bool  g_livePaused = false;
+	HFONT g_mono = nullptr;
+	HFONT g_ui = nullptr;
+
+	std::string ToUtf8(const std::wstring& w)
+	{
+		if (w.empty()) return {};
+		int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr);
+		std::string s(n, '\0');
+		WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), s.data(), n, nullptr, nullptr);
+		return s;
+	}
+
+	std::wstring FromUtf8(const std::string& s)
+	{
+		if (s.empty()) return {};
+		int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0);
+		std::wstring w(n, L'\0');
+		MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), w.data(), n);
+		return w;
+	}
+
+	// CLIPS and the rules file use \n; edit controls need \r\n.
+	std::wstring ToCrLf(const std::wstring& s)
+	{
+		std::wstring o;
+		for (wchar_t c : s)
+		{
+			if (c == L'\r') continue;
+			if (c == L'\n') o += L'\r';
+			o += c;
+		}
+		return o;
+	}
+
+	std::wstring StripCr(std::wstring s)
+	{
+		s.erase(std::remove(s.begin(), s.end(), L'\r'), s.end());
+		return s;
+	}
+
+	std::wstring GetText(HWND h)
+	{
+		int n = GetWindowTextLengthW(h);
+		std::wstring s(n, L'\0');
+		GetWindowTextW(h, s.data(), n + 1);
+		return s;
+	}
+
+	// Engine messages for the live view; each one is also written to the log file.
+	void AddLog(const std::wstring& text, Logger::Level level = Logger::Level::Info)
+	{
+		Logger::Write(level, "ClipsEngine", text);
+		LogLine l;
+		GetLocalTime(&l.time);
+		l.text = text;
+		g_log.push_back(l);
+		while (g_log.size() > 50)
+			g_log.pop_front();
+	}
+
+	// ---- CLIPS (through the C bridge) ---------------------------------------
+
+	void AppendText(void* ctx, const char* text)
+	{
+		if (text) static_cast<std::string*>(ctx)->append(text);
+	}
+
+	// Lines the live engine's rules print to t become engine messages.
+	void LiveOutput(void*, const char* text)
+	{
+		if (!text) return;
+		g_outText += text;
+		size_t nl;
+		while ((nl = g_outText.find('\n')) != std::string::npos)
+		{
+			std::string line = g_outText.substr(0, nl);
+			g_outText.erase(0, nl + 1);
+			if (!line.empty() && line.back() == '\r') line.pop_back();
+			AddLog(L"Output: " + FromUtf8(line));
+		}
+	}
+
+	// Moves errors the live engine reported outside loading into the engine messages.
+	void FlushErrors()
+	{
+		if (g_errText.empty()) return;
+		std::wistringstream in(FromUtf8(g_errText));
+		g_errText.clear();
+		std::wstring line;
+		while (std::getline(in, line))
+		{
+			if (!line.empty() && line.back() == L'\r') line.pop_back();
+			if (line.find_first_not_of(L" \t") != std::wstring::npos)
+				AddLog(L"CLIPS: " + line, Logger::Level::Warning);
+		}
+	}
+
+	void* NewEnvironment(std::string* errSink, bool live)
+	{
+		return ot_create(AppendText, errSink, live ? LiveOutput : nullptr, nullptr);
+	}
+
+	// Loads the rules text; false with CLIPS's messages.
+	bool LoadRules(void* env, const std::string& rules, std::string& errSink, std::wstring& error)
+	{
+		errSink.clear();
+		bool ok = ot_load(env, rules.c_str()) != 0;
+		if (ok && errSink.find("rror") == std::string::npos)
+			return true;
+		error = FromUtf8(errSink);
+		if (error.empty()) error = L"The rules could not be loaded.";
+		return false;
+	}
+
+	std::string ReadRulesFile(const std::wstring& path, bool& found)
+	{
+		std::ifstream f(path, std::ios::binary);
+		found = (bool)f;
+		std::string s((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+		if (s.size() >= 3 && (unsigned char)s[0] == 0xEF && (unsigned char)s[1] == 0xBB && (unsigned char)s[2] == 0xBF)
+			s.erase(0, 3);
+		LOG_DEBUG(found ? L"Read " + std::to_wstring(s.size()) + L" bytes from " + path : L"Rules file not found: " + path);
+		return s;
+	}
+
+	bool WriteRulesFile(const std::wstring& path, const std::wstring& text)
+	{
+		std::ofstream f(path, std::ios::binary | std::ios::trunc);
+		if (!f)
+		{
+			LOG_ERROR(L"Could not open for writing: " + path);
+			return false;
+		}
+		std::string s = ToUtf8(text);
+		f.write(s.data(), (std::streamsize)s.size());
+		if (!f)
+		{
+			LOG_ERROR(L"Could not write " + path);
+			return false;
+		}
+		LOG_INFO(L"Wrote " + std::to_wstring(s.size()) + L" bytes to " + path);
+		return true;
+	}
+
+	// ---- Settings (ClipsRules.json in the app data folder) -------------------
+
+	nlohmann::json LoadConfig()
+	{
+		std::ifstream f(ConfigPath(), std::ios::binary);
+		if (!f) return nlohmann::json::object();
+		nlohmann::json j = nlohmann::json::parse(f, nullptr, false);
+		if (!j.is_object())
+			LOG_WARN(L"Window settings file is not valid JSON; using defaults: " + ConfigPath());
+		return j.is_object() ? j : nlohmann::json::object();
+	}
+
+	void SaveConfig(const nlohmann::json& j)
+	{
+		std::string s;
+		try { s = j.dump(2); }
+		catch (const std::exception& e)
+		{
+			LOG_ERROR(std::string("Could not serialize the CLIPS window settings: ") + e.what());
+			return;
+		}
+		std::ofstream f(ConfigPath(), std::ios::binary | std::ios::trunc);
+		f.write(s.data(), (std::streamsize)s.size());
+		if (!f.good())
+			LOG_ERROR(L"Could not write " + ConfigPath());
+		else
+			LOG_DEBUG(L"Saved " + ConfigPath());
+	}
+
+	void SavePlacement(const char* key, HWND hWnd)
+	{
+		WINDOWPLACEMENT wp = { sizeof(wp) };
+		if (!GetWindowPlacement(hWnd, &wp)) return;
+		const RECT& r = wp.rcNormalPosition;
+		nlohmann::json cfg = LoadConfig();
+		cfg[key] = { { "left", r.left }, { "top", r.top }, { "right", r.right }, { "bottom", r.bottom },
+					 { "maximized", wp.showCmd == SW_SHOWMAXIMIZED } };
+		SaveConfig(cfg);
+	}
+
+	// Applies the saved size and position; false when there is none (or it is off screen).
+	bool RestorePlacement(const char* key, HWND hWnd)
+	{
+		nlohmann::json cfg = LoadConfig();
+		auto it = cfg.find(key);
+		if (it == cfg.end() || !it->is_object()) return false;
+		RECT r{};
+		bool maximized = false;
+		try
+		{
+			r = { it->at("left").get<int>(), it->at("top").get<int>(), it->at("right").get<int>(), it->at("bottom").get<int>() };
+			maximized = it->value("maximized", false);
+		}
+		catch (...)
+		{
+			return false;
+		}
+		if (r.right - r.left < 200 || r.bottom - r.top < 150 || !MonitorFromRect(&r, MONITOR_DEFAULTTONULL))
+			return false;
+		WINDOWPLACEMENT wp = { sizeof(wp) };
+		GetWindowPlacement(hWnd, &wp);
+		wp.flags = 0;
+		wp.rcNormalPosition = r;
+		wp.showCmd = maximized ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL;
+		return SetWindowPlacement(hWnd, &wp) != FALSE;
+	}
+
+	HFONT UiFont()
+	{
+		if (!g_ui)
+		{
+			NONCLIENTMETRICSW ncm = { sizeof(ncm) };
+			if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0))
+				g_ui = CreateFontIndirectW(&ncm.lfMessageFont);
+		}
+		return g_ui ? g_ui : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+	}
+
+	HFONT MonoFont()
+	{
+		if (!g_mono)
+			g_mono = CreateFontW(-15, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0,
+								 CLEARTYPE_QUALITY, FIXED_PITCH | FF_MODERN, L"Consolas");
+		return g_mono;
+	}
+}
+
+// ---- Public API ---------------------------------------------------------------
+
+std::wstring DataFolder()
+{
+	PWSTR appData = nullptr;
+	std::wstring path;
+	if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &appData)) && appData)
+	{
+		path = appData;
+		if (!path.empty() && path.back() != L'\\') path += L'\\';
+		path += L"OBS-Talk";
+		CreateDirectoryW(path.c_str(), nullptr);
+	}
+	if (appData) CoTaskMemFree(appData);
+	return path;
+}
+
+std::wstring RulesPath()
+{
+	return DataFolder() + L"\\OBS-Talk Rules.clp";
+}
+
+std::wstring ConfigPath()
+{
+	return DataFolder() + L"\\ClipsRules.json";
+}
+
+std::wstring DefaultRulesText()
+{
+	return
+		L"; OBS-Talk CLIPS rules\n"
+		L";\n"
+		L"; This file is loaded into the CLIPS 6.4 rules engine when OBS-Talk starts\n"
+		L"; and whenever you choose Save & Apply in the CLIPS Rules window.\n"
+		L"; Add deftemplate, deffacts, deffunction and defrule constructs below.\n"
+		L"; Text after a semicolon is a comment.\n"
+		L";\n"
+		L"; No rules have been defined yet.\n"
+		L"\n"
+		L"; ============================================================================\n"
+		L"; INSTRUCTIONS FOR AN AI ASSISTANT WRITING RULES FOR THIS FILE\n"
+		L"; ============================================================================\n"
+		L";\n"
+		L"; Environment\n"
+		L"; - The engine is CLIPS 6.4.2, embedded in OBS-Talk (a Windows app that\n"
+		L";   controls OBS Studio over obs-websocket). Use CLIPS 6.4 syntax only.\n"
+		L"; - This whole file is loaded as one unit. If any construct has an error,\n"
+		L";   nothing is applied and the previous rules stay active, so every\n"
+		L";   construct must be valid on its own.\n"
+		L"; - After loading, OBS-Talk runs (reset), which asserts every deffacts.\n"
+		L";   CLIPS 6.4 has no (initial-fact); do not match on it.\n"
+		L"; - Rules fire when OBS-Talk runs the agenda or when the user types (run)\n"
+		L";   in the CLIPS Console. OBS-Talk does not assert any facts of its own yet,\n"
+		L";   so a rule must match facts from deffacts in this file or facts the user\n"
+		L";   asserts in the console, until OBS-Talk documents facts here.\n"
+		L"; - (printout t ...) lines appear as \"Output:\" messages in the live view of\n"
+		L";   the CLIPS Rules window. (exit) is disabled.\n"
+		L";\n"
+		L"; What to return\n"
+		L"; - Only CLIPS constructs and ; comments, ready to append to the end of this\n"
+		L";   file. No Markdown code fences and no prose outside comments.\n"
+		L"; - Start each new construct with a short ; comment saying what it does.\n"
+		L"; - Use only ASCII. Balance every parenthesis and double quote.\n"
+		L"; - Do not repeat or redefine constructs that already exist in this file\n"
+		L";   unless asked to change them. Every defrule, deftemplate, deffunction\n"
+		L";   and deffacts name must be unique; use lowercase-with-hyphens names.\n"
+		L"; - Define a deftemplate before any rule or deffacts that uses it.\n"
+		L";\n"
+		L"; Construct syntax\n"
+		L";   (deftemplate name \"comment\" (slot a) (slot b (default 0)) (multislot c))\n"
+		L";   (deffacts name \"comment\" (fact one) (name (a 1) (b 2)))\n"
+		L";   (deffunction name (?x ?y) \"comment\" (+ ?x ?y))\n"
+		L";   (defrule name \"comment\"\n"
+		L";      (declare (salience 0))        ; optional; higher fires first\n"
+		L";      ?f <- (pattern ?var)          ; bind a fact address to retract it\n"
+		L";      (test (> ?var 3))             ; optional extra condition\n"
+		L";      (not (other ?var))            ; optional negated pattern\n"
+		L";      =>\n"
+		L";      (retract ?f)\n"
+		L";      (assert (result ?var))\n"
+		L";      (printout t \"Text \" ?var crlf))\n"
+		L";\n"
+		L"; Good practice\n"
+		L"; - Avoid endless loops: a rule that asserts a fact it also matches, or that\n"
+		L";   modifies the fact it matched, fires again. Retract the trigger fact or\n"
+		L";   add a (not ...) guard.\n"
+		L"; - Ordered facts look like (obs recording on); template facts look like\n"
+		L";   (name (slot value)). Use a deftemplate when a fact has named fields.\n"
+		L";\n"
+		L"; Example (commented out; remove the leading semicolons to use it):\n"
+		L";\n"
+		L"; ; Greets once whenever a (hello ?who) fact is asserted.\n"
+		L"; (defrule greet-hello \"Prints a greeting and removes the trigger fact.\"\n"
+		L";    ?f <- (hello ?who)\n"
+		L";    =>\n"
+		L";    (retract ?f)\n"
+		L";    (printout t \"Hello, \" ?who \"!\" crlf))\n"
+		L";\n"
+		L"; Test it in the CLIPS Console: (assert (hello world)) then (run).\n"
+		L"; ============================================================================\n";
+}
+
+void Initialize()
+{
+	LOG_INFO(L"Starting CLIPS " + FromUtf8(ot_version()));
+	std::wstring err;
+	Reload(err);
+}
+
+void Shutdown()
+{
+	LOG_INFO(L"Shutting down the CLIPS engine");
+	if (g_env) ot_destroy(g_env);
+	g_env = nullptr;
+	if (g_mono) DeleteObject(g_mono);
+	if (g_ui) DeleteObject(g_ui);
+	g_mono = g_ui = nullptr;
+}
+
+bool Reload(std::wstring& error)
+{
+	FlushErrors();
+	const std::wstring path = RulesPath();
+	bool found = false;
+	std::string text = ReadRulesFile(path, found);
+	if (!found)
+	{
+		LOG_INFO(L"Rules file not found; creating it with the default rules: " + path);
+		if (WriteRulesFile(path, DefaultRulesText()))
+			AddLog(L"Created " + path);
+		text = ToUtf8(DefaultRulesText());
+	}
+
+	void* env = NewEnvironment(&g_errText, true);
+	if (!env)
+	{
+		error = L"CLIPS could not start.";
+		g_loadError = error;
+		AddLog(error, Logger::Level::Critical);
+		return false;
+	}
+	if (!LoadRules(env, text, g_errText, error))
+	{
+		ot_destroy(env);
+		g_errText.clear();
+		g_loadError = error;
+		AddLog(L"Rules failed to load from " + path + L" (see the CLIPS Rules window).", Logger::Level::Error);
+		LOG_ERROR(L"CLIPS load errors (the previous rules stay active):\n" + error);
+		return false;
+	}
+	if (g_env) ot_destroy(g_env);
+	g_env = env;
+	g_outText.clear();
+	ot_reset(g_env);
+	g_loadError.clear();
+	AddLog(L"Rules loaded from " + path);
+	return true;
+}
+
+bool Validate(const std::wstring& text, std::wstring& error)
+{
+	std::string errSink;
+	void* env = NewEnvironment(&errSink, false);
+	if (!env)
+	{
+		error = L"CLIPS could not start.";
+		LOG_ERROR(L"Validation failed: " + error);
+		return false;
+	}
+	bool ok = LoadRules(env, ToUtf8(StripCr(text)), errSink, error);
+	ot_destroy(env);
+	if (ok)
+		LOG_DEBUG(L"Rules text is valid (" + std::to_wstring(text.size()) + L" characters)");
+	else
+		LOG_DEBUG(L"Rules text has errors:\n" + error);
+	return ok;
+}
+
+std::wstring LoadError() { return g_loadError; }
+
+std::wstring CurrentRulesText()
+{
+	bool found = false;
+	std::string current = ReadRulesFile(RulesPath(), found);
+	return StripCr(found ? FromUtf8(current) : DefaultRulesText());
+}
+
+void Reset()
+{
+	LOG_DEBUG(L"Reset working memory");
+	if (g_env) ot_reset(g_env);
+	else LOG_WARN(L"Reset ignored: the rules engine is not loaded");
+}
+
+bool Assert(const std::wstring& fact)
+{
+	const bool ok = g_env && ot_assert(g_env, ToUtf8(fact).c_str()) != 0;
+	if (ok)
+		LOG_DEBUG(L"Asserted " + fact);
+	else
+		LOG_WARN(L"Could not assert " + fact + (g_env ? L"" : L" (the rules engine is not loaded)"));
+	return ok;
+}
+
+long long Run(long long limit)
+{
+	if (!g_env)
+	{
+		LOG_WARN(L"Run ignored: the rules engine is not loaded");
+		return 0;
+	}
+	const long long fired = ot_run(g_env, limit);
+	LOG_DEBUG(L"Run fired " + std::to_wstring(fired) + L" rule(s) (limit " + std::to_wstring(limit) + L")");
+	return fired;
+}
+
+std::wstring LiveView()
+{
+	FlushErrors();
+	std::wstring o;
+	if (!g_env)
+		o += L"Engine: not running. " + g_loadError + L"\n";
+	else
+	{
+		long long rules = 0, facts = 0;
+		ot_eval_int(g_env, "(length$ (get-defrule-list *))", &rules);
+		ot_eval_int(g_env, "(length$ (get-fact-list *))", &facts);
+		o += L"Engine: CLIPS " + FromUtf8(ot_version()) + L" running with " + std::to_wstring(rules) + L" rule(s) and " +
+			 std::to_wstring(facts) + L" fact(s).";
+		if (!g_loadError.empty()) o += L" The rules file has an error, so the previous rules are still active.";
+		o += L"\n\nFacts:\n";
+		std::string f;
+		ot_command(g_env, "(facts)", AppendText, &f);
+		std::wistringstream in(FromUtf8(f));
+		std::wstring line;
+		bool any = false;
+		while (std::getline(in, line))
+		{
+			if (!line.empty() && line.back() == L'\r') line.pop_back();
+			if (line.empty()) continue;
+			o += L"  " + line + L"\n";
+			any = true;
+		}
+		if (!any) o += L"  (none)\n";
+	}
+	o += L"\nRecent engine messages:\n";
+	if (g_log.empty()) o += L"  (none)\n";
+	for (const auto& l : g_log)
+	{
+		wchar_t t[16];
+		swprintf_s(t, L"%02u:%02u:%02u", l.time.wHour, l.time.wMinute, l.time.wSecond);
+		o += L"  " + std::wstring(t) + L"  " + l.text + L"\n";
+	}
+	return ToCrLf(o);
+}
+
+// ---- Rules editor -------------------------------------------------------------
+
+namespace
+{
+	enum : int
+	{
+		ID_TEXT = 100, ID_VALIDATE, ID_SAVE, ID_REVERT, ID_DEFAULTS, ID_FOLDER, ID_STATUS, ID_LIVE, ID_CONSOLE,
+		ID_IMPORT, ID_EXPORT, ID_MERGE, ID_SEARCH, ID_PAUSE, ID_MERGE_DEFAULTS
+	};
+	const UINT_PTR kLiveTimer = 1;
+	const wchar_t kEditorTitle[] = L"CLIPS Rules";
+
+	void SetStatus(HWND hWnd, const std::wstring& s)
+	{
+		SetDlgItemTextW(hWnd, ID_STATUS, s.c_str());
+	}
+
+	void SetTitle(HWND hWnd)
+	{
+		std::wstring t = std::wstring(kEditorTitle) + (g_dirty ? L" *" : L"");
+		SetWindowTextW(hWnd, t.c_str());
+	}
+
+	// ---- Report dialog ----
+
+	struct ReportState
+	{
+		std::wstring text;
+		bool done = false;
+	};
+
+	LRESULT CALLBACK ReportProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
+	{
+		ReportState* st = (ReportState*)GetWindowLongPtrW(hWnd, GWLP_USERDATA);
+		switch (msg)
+		{
+		case WM_CREATE:
+		{
+			st = (ReportState*)((CREATESTRUCTW*)lParam)->lpCreateParams;
+			SetWindowLongPtrW(hWnd, GWLP_USERDATA, (LONG_PTR)st);
+			HINSTANCE hi = GetModuleHandleW(nullptr);
+			HWND h = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", ToCrLf(st->text).c_str(),
+				WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
+				10, 10, 600, 360, hWnd, (HMENU)(UINT_PTR)100, hi, nullptr);
+			SendMessageW(h, WM_SETFONT, (WPARAM)UiFont(), TRUE);
+			h = CreateWindowW(L"BUTTON", L"OK", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
+				510, 380, 100, 26, hWnd, (HMENU)(UINT_PTR)IDOK, hi, nullptr);
+			SendMessageW(h, WM_SETFONT, (WPARAM)UiFont(), TRUE);
+			SetFocus(GetDlgItem(hWnd, 100));
+			return 0;
+		}
+		case WM_COMMAND:
+			if (LOWORD(wParam) == IDOK || LOWORD(wParam) == IDCANCEL)
+				DestroyWindow(hWnd);
+			return 0;
+		case WM_CLOSE:
+			DestroyWindow(hWnd);
+			return 0;
+		case WM_DESTROY:
+			if (st) st->done = true;
+			return 0;
+		}
+		return DefWindowProcW(hWnd, msg, wParam, lParam);
+	}
+
+	// Modal read-only report in a scrolling text box, for results too long for a message box.
+	void ShowReport(HWND owner, const wchar_t* title, const std::wstring& text)
+	{
+		static bool registered = false;
+		HINSTANCE hi = GetModuleHandleW(nullptr);
+		if (!registered)
+		{
+			WNDCLASSEXW wc = { sizeof(wc) };
+			wc.lpfnWndProc = ReportProc;
+			wc.hInstance = hi;
+			wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+			wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
+			wc.lpszClassName = L"ObsTalkClipsReport";
+			registered = RegisterClassExW(&wc) != 0;
+		}
+		ReportState st;
+		st.text = text;
+		RECT rw = { 0, 0, 620, 416 };
+		const DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
+		AdjustWindowRectEx(&rw, style, FALSE, WS_EX_DLGMODALFRAME);
+		RECT ro;
+		GetWindowRect(owner, &ro);
+		const int ww = rw.right - rw.left, wh = rw.bottom - rw.top;
+		HWND hDlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"ObsTalkClipsReport", title, style,
+			ro.left + ((ro.right - ro.left) - ww) / 2, ro.top + 60, ww, wh, owner, nullptr, hi, &st);
+		if (!hDlg) return;
+		EnableWindow(owner, FALSE);
+		ShowWindow(hDlg, SW_SHOW);
+		MSG m;
+		while (!st.done && GetMessageW(&m, nullptr, 0, 0) > 0)
+		{
+			if (IsDialogMessageW(hDlg, &m)) continue;
+			TranslateMessage(&m);
+			DispatchMessageW(&m);
+		}
+		EnableWindow(owner, TRUE);
+		SetForegroundWindow(owner);
+		if (m.message == WM_QUIT) PostQuitMessage((int)m.wParam);
+	}
+
+	// ---- Search overlay -------------------------------------------------------
+
+	enum : int
+	{
+		ID_SR_TEXT = 300, ID_SR_CAT, ID_SR_CASE, ID_SR_WORD, ID_SR_WRAP, ID_SR_NEXT, ID_SR_PREV, ID_SR_COUNT,
+		ID_SR_CLOSE, ID_SR_INFO
+	};
+	HWND    g_search = nullptr;
+	WNDPROC g_searchEditProc = nullptr;
+	const wchar_t* const kSearchCats[] = {
+		L"All text", L"Rule names (defrule)", L"Template names (deftemplate)", L"Function names (deffunction)",
+		L"Fact set names (deffacts)", L"Comments", L"Strings", L"Code (no comments)" };
+
+	struct TextRange { size_t b, e; };
+
+	// Text ranges that belong to a search category (index into kSearchCats, > 0).
+	std::vector<TextRange> SearchRanges(const std::wstring& t, int cat)
+	{
+		std::vector<TextRange> r;
+		const wchar_t* kw = cat == 1 ? L"defrule" : cat == 2 ? L"deftemplate" : cat == 3 ? L"deffunction" :
+							cat == 4 ? L"deffacts" : nullptr;
+		size_t codeStart = 0;
+		for (size_t i = 0; i < t.size(); ++i)
+		{
+			wchar_t c = t[i];
+			if (c == L';')
+			{
+				size_t e = t.find(L'\n', i);
+				if (e == std::wstring::npos) e = t.size();
+				if (cat == 5) r.push_back({ i, e });
+				if (cat == 7) r.push_back({ codeStart, i });
+				codeStart = e;
+				i = e;
+				continue;
+			}
+			if (c == L'"')
+			{
+				size_t j = i + 1;
+				while (j < t.size() && t[j] != L'"')
+				{
+					if (t[j] == L'\\' && j + 1 < t.size()) ++j;
+					++j;
+				}
+				if (cat == 6) r.push_back({ i + 1, (std::min)(j, t.size()) });
+				i = j;
+				continue;
+			}
+			if (kw && c == L'(')
+			{
+				size_t n = wcslen(kw);
+				if (t.compare(i + 1, n, kw) == 0 && i + 1 + n < t.size() && iswspace(t[i + 1 + n]))
+				{
+					size_t s = i + 1 + n;
+					while (s < t.size() && iswspace(t[s])) ++s;
+					size_t e = s;
+					while (e < t.size() && !iswspace(t[e]) && t[e] != L'(' && t[e] != L')') ++e;
+					r.push_back({ s, e });
+				}
+			}
+		}
+		if (cat == 7) r.push_back({ codeStart, t.size() });
+		return r;
+	}
+
+	// Finds a query in the rules text. The words of a multi-word query match with any run of
+	// spaces, line breaks, hyphens or punctuation between them, so "greet new person" finds
+	// greet-new-person. When the words never appear together, lines holding all of them in
+	// any order match instead and 'anyOrder' is set.
+	std::vector<TextRange> FindMatches(const std::wstring& text, const std::wstring& query, int cat, bool matchCase,
+									   bool wholeWord, bool& anyOrder)
+	{
+		const size_t npos = std::wstring::npos;
+		anyOrder = false;
+		std::vector<TextRange> out;
+		std::vector<std::wstring> words;
+		{
+			std::wistringstream in(query);
+			std::wstring w;
+			while (in >> w) words.push_back(w);
+		}
+		if (words.empty()) return out;
+		std::wstring t = text;
+		if (!matchCase)
+		{
+			for (auto& ch : t) ch = towlower(ch);
+			for (auto& w : words)
+				for (auto& ch : w) ch = towlower(ch);
+		}
+		auto isWord = [](wchar_t ch) { return iswalnum(ch) || ch == L'_' || ch == L'-'; };
+		auto isGap = [](wchar_t ch) { return !iswalnum(ch); };
+		std::vector<TextRange> ranges;
+		if (cat > 0) ranges = SearchRanges(text, cat);
+		auto accept = [&](size_t b, size_t e) {
+			if (wholeWord && ((b > 0 && isWord(t[b - 1])) || (e < t.size() && isWord(t[e])))) return false;
+			if (cat == 0) return true;
+			for (const auto& r : ranges)
+				if (b >= r.b && e <= r.e) return true;
+			return false;
+		};
+		// End of the whole phrase starting at p, or npos.
+		auto phraseEnd = [&](size_t p) -> size_t {
+			size_t e = p;
+			for (size_t i = 0; i < words.size(); ++i)
+			{
+				if (i > 0)
+				{
+					if (e >= t.size() || !isGap(t[e])) return npos;
+					size_t g = e + 1;
+					while (g < t.size() && t.compare(g, words[i].size(), words[i]) != 0 && isGap(t[g])) ++g;
+					e = g;
+				}
+				if (t.compare(e, words[i].size(), words[i]) != 0) return npos;
+				e += words[i].size();
+			}
+			return e;
+		};
+		for (size_t p = t.find(words[0]); p != npos; p = t.find(words[0], p + 1))
+		{
+			size_t e = phraseEnd(p);
+			if (e != npos && accept(p, e)) out.push_back({ p, e });
+		}
+		if (!out.empty() || words.size() < 2) return out;
+
+		// Fallback: every word somewhere on the same line, in any order.
+		std::vector<std::vector<size_t>> hits(words.size());
+		for (size_t i = 0; i < words.size(); ++i)
+			for (size_t p = t.find(words[i]); p != npos; p = t.find(words[i], p + 1))
+				if (accept(p, p + words[i].size())) hits[i].push_back(p);
+		for (const auto& h : hits)
+			if (h.empty()) return out;
+		for (size_t ls = 0; ls < t.size();)
+		{
+			size_t le = t.find(L'\n', ls);
+			if (le == npos) le = t.size();
+			size_t b = npos, e = 0;
+			bool all = true;
+			for (size_t i = 0; i < words.size() && all; ++i)
+			{
+				auto it = std::lower_bound(hits[i].begin(), hits[i].end(), ls);
+				if (it == hits[i].end() || *it + words[i].size() > le) { all = false; break; }
+				b = (std::min)(b, *it);
+				e = (std::max)(e, *it + words[i].size());
+			}
+			if (all) out.push_back({ b, e });
+			ls = le + 1;
+		}
+		anyOrder = !out.empty();
+		return out;
+	}
+
+	void SearchInfo(const std::wstring& s)
+	{
+		if (g_search) SetDlgItemTextW(g_search, ID_SR_INFO, s.c_str());
+	}
+
+	// dir: 1 = next, -1 = previous, 0 = count only.
+	void DoSearch(int dir)
+	{
+		if (!g_editor || !g_search) return;
+		HWND ht = GetDlgItem(g_editor, ID_TEXT);
+		std::wstring q = GetText(GetDlgItem(g_search, ID_SR_TEXT));
+		if (q.empty()) { SearchInfo(L"Type the text to find."); return; }
+		int cat = (int)SendDlgItemMessageW(g_search, ID_SR_CAT, CB_GETCURSEL, 0, 0);
+		if (cat < 0) cat = 0;
+		const bool mc = IsDlgButtonChecked(g_search, ID_SR_CASE) == BST_CHECKED;
+		const bool ww = IsDlgButtonChecked(g_search, ID_SR_WORD) == BST_CHECKED;
+		const bool wrap = IsDlgButtonChecked(g_search, ID_SR_WRAP) == BST_CHECKED;
+		bool anyOrder = false;
+		std::vector<TextRange> m = FindMatches(GetText(ht), q, cat, mc, ww, anyOrder);
+		if (m.empty()) { SearchInfo(L"Not found."); MessageBeep(MB_ICONASTERISK); return; }
+		const std::wstring how = anyOrder ? L" (all words on a line)" : L"";
+		if (dir == 0) { SearchInfo(std::to_wstring(m.size()) + (m.size() == 1 ? L" match" : L" matches") + how + L"."); return; }
+		DWORD s = 0, e = 0;
+		SendMessageW(ht, EM_GETSEL, (WPARAM)&s, (LPARAM)&e);
+		int idx = -1;
+		bool wrapped = false;
+		if (dir > 0)
+		{
+			size_t from = s == e ? s : s + 1;
+			for (size_t i = 0; i < m.size(); ++i)
+				if (m[i].b >= from) { idx = (int)i; break; }
+			if (idx < 0 && wrap) { idx = 0; wrapped = true; }
+		}
+		else
+		{
+			for (size_t i = m.size(); i-- > 0;)
+				if (m[i].b < s) { idx = (int)i; break; }
+			if (idx < 0 && wrap) { idx = (int)m.size() - 1; wrapped = true; }
+		}
+		if (idx < 0)
+		{
+			SearchInfo(dir > 0 ? L"No more matches below." : L"No more matches above.");
+			MessageBeep(MB_ICONASTERISK);
+			return;
+		}
+		SendMessageW(ht, EM_SETSEL, m[idx].b, m[idx].e);
+		SendMessageW(ht, EM_SCROLLCARET, 0, 0);
+		SearchInfo(std::to_wstring(idx + 1) + L" of " + std::to_wstring(m.size()) + how + (wrapped ? L" (wrapped)" : L""));
+	}
+
+	void PositionSearch()
+	{
+		if (!g_search || !g_editor) return;
+		RECT rt, rs;
+		GetWindowRect(GetDlgItem(g_editor, ID_TEXT), &rt);
+		GetWindowRect(g_search, &rs);
+		SetWindowPos(g_search, nullptr, rt.right - (rs.right - rs.left) - 24, rt.top + 4, 0, 0,
+					 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+	}
+
+	LRESULT CALLBACK SearchEditProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
+	{
+		if (msg == WM_KEYDOWN)
+		{
+			if (wParam == VK_RETURN || wParam == VK_F3)
+			{
+				DoSearch(GetKeyState(VK_SHIFT) < 0 ? -1 : 1);
+				return 0;
+			}
+			if (wParam == VK_ESCAPE)
+			{
+				DestroyWindow(GetParent(hWnd));
+				return 0;
+			}
+		}
+		if (msg == WM_CHAR && (wParam == L'\r' || wParam == 27))
+			return 0;
+		return CallWindowProcW(g_searchEditProc, hWnd, msg, wParam, lParam);
+	}
+
+	LRESULT CALLBACK SearchProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
+	{
+		switch (msg)
+		{
+		case WM_CREATE:
+		{
+			HINSTANCE hi = GetModuleHandleW(nullptr);
+			HFONT ui = UiFont();
+			auto make = [&](DWORD ex, const wchar_t* cls, const wchar_t* text, DWORD style, int x, int y, int w, int h, int id) {
+				HWND c = CreateWindowExW(ex, cls, text, WS_CHILD | WS_VISIBLE | style, x, y, w, h, hWnd,
+										 (HMENU)(INT_PTR)id, hi, nullptr);
+				SendMessageW(c, WM_SETFONT, (WPARAM)ui, TRUE);
+				return c;
+			};
+			make(0, L"STATIC", L"Find:", 0, 8, 11, 40, 18, -1);
+			HWND he = make(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, 50, 8, 220, 22, ID_SR_TEXT);
+			g_searchEditProc = (WNDPROC)SetWindowLongPtrW(he, GWLP_WNDPROC, (LONG_PTR)SearchEditProc);
+			make(0, L"BUTTON", L"Next", WS_TABSTOP | BS_DEFPUSHBUTTON, 278, 7, 72, 24, ID_SR_NEXT);
+			make(0, L"STATIC", L"In:", 0, 8, 40, 40, 18, -1);
+			HWND hc = make(0, L"COMBOBOX", L"", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, 50, 36, 220, 220, ID_SR_CAT);
+			for (const wchar_t* c : kSearchCats)
+				SendMessageW(hc, CB_ADDSTRING, 0, (LPARAM)c);
+			SendMessageW(hc, CB_SETCURSEL, 0, 0);
+			make(0, L"BUTTON", L"Prev", WS_TABSTOP | BS_PUSHBUTTON, 278, 35, 72, 24, ID_SR_PREV);
+			make(0, L"BUTTON", L"Match case", WS_TABSTOP | BS_AUTOCHECKBOX, 8, 66, 84, 20, ID_SR_CASE);
+			make(0, L"BUTTON", L"Whole word", WS_TABSTOP | BS_AUTOCHECKBOX, 96, 66, 84, 20, ID_SR_WORD);
+			HWND hw = make(0, L"BUTTON", L"Wrap around", WS_TABSTOP | BS_AUTOCHECKBOX, 184, 66, 90, 20, ID_SR_WRAP);
+			SendMessageW(hw, BM_SETCHECK, BST_CHECKED, 0);
+			make(0, L"BUTTON", L"Count", WS_TABSTOP | BS_PUSHBUTTON, 278, 63, 72, 24, ID_SR_COUNT);
+			make(0, L"STATIC", L"", SS_ENDELLIPSIS | SS_NOPREFIX, 8, 96, 262, 18, ID_SR_INFO);
+			make(0, L"BUTTON", L"Close", WS_TABSTOP | BS_PUSHBUTTON, 278, 91, 72, 24, ID_SR_CLOSE);
+			return 0;
+		}
+		case WM_COMMAND:
+			switch (LOWORD(wParam))
+			{
+			case ID_SR_NEXT:  DoSearch(1);  return 0;
+			case ID_SR_PREV:  DoSearch(-1); return 0;
+			case ID_SR_COUNT: DoSearch(0);  return 0;
+			case ID_SR_CLOSE: DestroyWindow(hWnd); return 0;
+			case ID_SR_TEXT:
+				if (HIWORD(wParam) == EN_CHANGE) SearchInfo(L"");
+				return 0;
+			case ID_SR_CAT:
+				if (HIWORD(wParam) == CBN_SELCHANGE) SearchInfo(L"");
+				return 0;
+			}
+			break;
+		case WM_CLOSE:
+			DestroyWindow(hWnd);
+			return 0;
+		case WM_DESTROY:
+			g_search = nullptr;
+			if (g_editor) SetFocus(GetDlgItem(g_editor, ID_TEXT));
+			return 0;
+		}
+		return DefWindowProcW(hWnd, msg, wParam, lParam);
+	}
+
+	void OpenSearch(HWND editor)
+	{
+		if (!g_search)
+		{
+			static bool registered = false;
+			HINSTANCE hi = GetModuleHandleW(nullptr);
+			if (!registered)
+			{
+				WNDCLASSEXW wc = { sizeof(wc) };
+				wc.lpfnWndProc = SearchProc;
+				wc.hInstance = hi;
+				wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+				wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
+				wc.lpszClassName = L"ObsTalkClipsRulesSearch";
+				registered = RegisterClassExW(&wc) != 0;
+			}
+			const DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
+			const DWORD ex = WS_EX_TOOLWINDOW;
+			RECT r = { 0, 0, 358, 122 };
+			AdjustWindowRectEx(&r, style, FALSE, ex);
+			g_search = CreateWindowExW(ex, L"ObsTalkClipsRulesSearch", L"Search Rules", style,
+									   0, 0, r.right - r.left, r.bottom - r.top, editor, nullptr, hi, nullptr);
+			if (!g_search) return;
+			PositionSearch();
+			ShowWindow(g_search, SW_SHOW);
+		}
+		HWND ht = GetDlgItem(editor, ID_TEXT);
+		DWORD s = 0, e = 0;
+		SendMessageW(ht, EM_GETSEL, (WPARAM)&s, (LPARAM)&e);
+		HWND he = GetDlgItem(g_search, ID_SR_TEXT);
+		if (e > s && e - s < 200)
+		{
+			std::wstring sel = GetText(ht).substr(s, e - s);
+			if (sel.find_first_of(L"\r\n") == std::wstring::npos)
+				SetWindowTextW(he, sel.c_str());
+		}
+		SetForegroundWindow(g_search);
+		SetFocus(he);
+		SendMessageW(he, EM_SETSEL, 0, -1);
+	}
+
+	// Ctrl+F and F3 open the search overlay. Pastes clipboard text with its line
+	// endings (LF, CR or CR/LF) converted to the CR/LF the edit control needs.
+	WNDPROC g_textProc = nullptr;
+	LRESULT CALLBACK RulesTextProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
+	{
+		if (msg == WM_KEYDOWN)
+		{
+			if (wParam == 'F' && GetKeyState(VK_CONTROL) < 0)
+			{
+				OpenSearch(GetParent(hWnd));
+				return 0;
+			}
+			if (wParam == VK_F3)
+			{
+				if (g_search) DoSearch(GetKeyState(VK_SHIFT) < 0 ? -1 : 1);
+				else OpenSearch(GetParent(hWnd));
+				return 0;
+			}
+		}
+		if (msg == WM_CHAR && wParam == 6)   // Ctrl+F
+			return 0;
+		if (msg == WM_PASTE)
+		{
+			std::wstring clip;
+			if (IsClipboardFormatAvailable(CF_UNICODETEXT) && OpenClipboard(hWnd))
+			{
+				if (HANDLE h = GetClipboardData(CF_UNICODETEXT))
+				{
+					if (const wchar_t* p = (const wchar_t*)GlobalLock(h))
+					{
+						clip = p;
+						GlobalUnlock(h);
+					}
+				}
+				CloseClipboard();
+			}
+			std::wstring o;
+			for (size_t i = 0; i < clip.size(); i++)
+			{
+				wchar_t c = clip[i];
+				if (c == L'\r')
+				{
+					if (i + 1 < clip.size() && clip[i + 1] == L'\n') i++;
+					o += L"\r\n";
+				}
+				else if (c == L'\n')
+					o += L"\r\n";
+				else
+					o += c;
+			}
+			if (!o.empty())
+				SendMessageW(hWnd, EM_REPLACESEL, TRUE, (LPARAM)o.c_str());
+			return 0;
+		}
+		return CallWindowProcW(g_textProc, hWnd, msg, wParam, lParam);
+	}
+
+	void LoadIntoEditor(HWND hWnd)
+	{
+		bool found = false;
+		std::string text = ReadRulesFile(RulesPath(), found);
+		g_loading = true;
+		SetDlgItemTextW(hWnd, ID_TEXT, ToCrLf(found ? FromUtf8(text) : DefaultRulesText()).c_str());
+		g_loading = false;
+		g_dirty = false;
+		SetTitle(hWnd);
+		SetStatus(hWnd, LoadError().empty() ? L"Loaded " + RulesPath() : L"Active rules have an error: " + LoadError());
+	}
+
+	// Asks about unsaved edits; false = cancel.
+	bool ConfirmDiscard(HWND hWnd)
+	{
+		if (!g_dirty) return true;
+		int r = MessageBoxW(hWnd, L"Save changes to the CLIPS rules?", kEditorTitle, MB_YESNOCANCEL | MB_ICONQUESTION);
+		if (r == IDCANCEL) return false;
+		if (r == IDNO) return true;
+		SendMessageW(hWnd, WM_COMMAND, ID_SAVE, 0);
+		return !g_dirty;
+	}
+
+	void Layout(HWND hWnd)
+	{
+		RECT rc;
+		GetClientRect(hWnd, &rc);
+		const int w = rc.right, h = rc.bottom, m = 8, bh = 26, sh = 20, liveH = (std::max)(120, h / 4);
+		int x = m;
+		for (int id : { ID_VALIDATE, ID_SAVE, ID_REVERT, ID_DEFAULTS, ID_FOLDER, ID_PAUSE })
+		{
+			MoveWindow(GetDlgItem(hWnd, id), x, m, 160, bh, TRUE);
+			x += 166;
+		}
+		x = m;
+		const int row2 = m + bh + 6;
+		for (int id : { ID_IMPORT, ID_EXPORT, ID_MERGE, ID_MERGE_DEFAULTS, ID_CONSOLE, ID_SEARCH })
+		{
+			MoveWindow(GetDlgItem(hWnd, id), x, row2, 160, bh, TRUE);
+			x += 166;
+		}
+		const int statusTop = row2 + bh + 6;
+		MoveWindow(GetDlgItem(hWnd, ID_STATUS), m, statusTop, (std::max)(50, w - 2 * m), sh, TRUE);
+		const int textTop = statusTop + sh + 4;
+		const int textH = (std::max)(50, h - textTop - liveH - 2 * m);
+		MoveWindow(GetDlgItem(hWnd, ID_TEXT), m, textTop, w - 2 * m, textH, TRUE);
+		MoveWindow(GetDlgItem(hWnd, ID_LIVE), m, textTop + textH + m, w - 2 * m, liveH, TRUE);
+		PositionSearch();
+	}
+
+	// Import, export or merge a rules file chosen by the user.
+	void ImportExportMerge(HWND hWnd, int id)
+	{
+		std::wstring folder = DataFolder();
+		wchar_t szFile[MAX_PATH] = {};
+		if (id == ID_EXPORT)
+			wcsncpy_s(szFile, L"OBS-Talk Rules.clp", _TRUNCATE);
+		OPENFILENAMEW ofn = {};
+		ofn.lStructSize     = sizeof(ofn);
+		ofn.hwndOwner       = hWnd;
+		ofn.lpstrFile       = szFile;
+		ofn.nMaxFile        = MAX_PATH;
+		ofn.lpstrFilter     = L"CLIPS Rules (*.clp)\0*.clp\0All Files\0*.*\0";
+		ofn.lpstrInitialDir = folder.c_str();
+		ofn.lpstrDefExt     = L"clp";
+		const wchar_t* title = id == ID_IMPORT ? L"Import CLIPS Rules" : id == ID_EXPORT ? L"Export CLIPS Rules" : L"Merge CLIPS Rules";
+		ofn.lpstrTitle      = id == ID_IMPORT ? L"Import CLIPS Rules File" : id == ID_EXPORT ? L"Export CLIPS Rules File" : L"Merge CLIPS Rules from File";
+		if (id == ID_EXPORT)
+		{
+			ofn.Flags = OFN_PATHMUSTEXIST | OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR;
+			if (!GetSaveFileNameW(&ofn)) return;
+			LOG_INFO(std::wstring(L"User exporting the editor rules to ") + szFile);
+			if (!WriteRulesFile(szFile, StripCr(GetText(GetDlgItem(hWnd, ID_TEXT)))))
+			{
+				MessageBoxW(hWnd, (L"Could not write " + std::wstring(szFile)).c_str(), title, MB_OK | MB_ICONERROR);
+				return;
+			}
+			SetStatus(hWnd, L"Exported the editor rules to " + std::wstring(szFile));
+			return;
+		}
+		if (id == ID_MERGE && !ConfirmDiscard(hWnd)) return;
+		if (id == ID_IMPORT && g_dirty &&
+			MessageBoxW(hWnd, L"Replace your unsaved edits with the imported file?", title, MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
+			return;
+		ofn.Flags = OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
+		if (!GetOpenFileNameW(&ofn)) return;
+		LOG_INFO(std::wstring(id == ID_IMPORT ? L"User importing rules from " : L"User merging rules from ") + szFile);
+		bool found = false;
+		std::wstring text = StripCr(FromUtf8(ReadRulesFile(szFile, found)));
+		if (!found)
+		{
+			LOG_ERROR(std::wstring(L"Could not open ") + szFile);
+			MessageBoxW(hWnd, L"Could not open the selected file.", title, MB_OK | MB_ICONERROR);
+			return;
+		}
+		if (text.empty())
+		{
+			LOG_WARN(std::wstring(L"The selected rules file is empty: ") + szFile);
+			MessageBoxW(hWnd, L"The selected file is empty.", title, MB_OK | MB_ICONWARNING);
+			return;
+		}
+		if (id == ID_IMPORT)
+		{
+			SetDlgItemTextW(hWnd, ID_TEXT, ToCrLf(text).c_str());
+			g_dirty = true;
+			SetTitle(hWnd);
+			std::wstring err;
+			SetStatus(hWnd, Validate(text, err) ? L"Imported " + std::wstring(szFile) + L" (not saved yet)."
+												 : L"Imported " + std::wstring(szFile) + L" (not saved yet); the rules have errors.");
+			return;
+		}
+		int added = 0;
+		std::wstring mergeError;
+		bool ok = AddRules(text, added, mergeError);
+		LoadIntoEditor(hWnd);
+		std::wstring msgText = L"Merged " + std::to_wstring(added) + L" rule(s) into the current CLIPS rules.";
+		SetStatus(hWnd, msgText);
+		if (!mergeError.empty())
+			msgText += L"\n\n" + mergeError;
+		if (!ok) msgText = L"Merge failed.\n\n" + msgText;
+		else if (!mergeError.empty()) msgText = L"Merge finished with warnings.\n\n" + msgText;
+		ShowReport(hWnd, title, msgText);
+	}
+
+	LRESULT CALLBACK EditorProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
+	{
+		switch (msg)
+		{
+		case WM_CREATE:
+		{
+			HINSTANCE hi = GetModuleHandleW(nullptr);
+			struct { int id; const wchar_t* text; } buttons[] = {
+				{ ID_VALIDATE, L"Check Rules" }, { ID_SAVE, L"Save && Apply" }, { ID_REVERT, L"Reload From File" },
+				{ ID_DEFAULTS, L"Restore Defaults" }, { ID_FOLDER, L"Open Rules Folder" }, { ID_PAUSE, L"Pause Live View" },
+				{ ID_IMPORT, L"Import Rules File..." }, { ID_EXPORT, L"Export Rules File..." },
+				{ ID_MERGE, L"Merge Rules From File..." }, { ID_MERGE_DEFAULTS, L"Merge Defaults" },
+				{ ID_CONSOLE, L"CLIPS Console..." }, { ID_SEARCH, L"Search..." } };
+			g_livePaused = false;
+			for (auto& b : buttons)
+			{
+				HWND hb = CreateWindowW(L"BUTTON", b.text, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+										0, 0, 0, 0, hWnd, (HMENU)(UINT_PTR)b.id, hi, nullptr);
+				SendMessageW(hb, WM_SETFONT, (WPARAM)UiFont(), TRUE);
+			}
+			HWND hs = CreateWindowW(L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_ENDELLIPSIS | SS_NOPREFIX,
+									0, 0, 0, 0, hWnd, (HMENU)(UINT_PTR)ID_STATUS, hi, nullptr);
+			SendMessageW(hs, WM_SETFONT, (WPARAM)UiFont(), TRUE);
+			HWND ht = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
+									  WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | WS_HSCROLL |
+									  ES_MULTILINE | ES_AUTOVSCROLL | ES_AUTOHSCROLL | ES_WANTRETURN | ES_NOHIDESEL,
+									  0, 0, 0, 0, hWnd, (HMENU)(UINT_PTR)ID_TEXT, hi, nullptr);
+			SendMessageW(ht, WM_SETFONT, (WPARAM)MonoFont(), TRUE);
+			SendMessageW(ht, EM_SETLIMITTEXT, 4 * 1024 * 1024, 0);
+			g_textProc = (WNDPROC)SetWindowLongPtrW(ht, GWLP_WNDPROC, (LONG_PTR)RulesTextProc);
+			HWND hl = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
+									  WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
+									  0, 0, 0, 0, hWnd, (HMENU)(UINT_PTR)ID_LIVE, hi, nullptr);
+			SendMessageW(hl, WM_SETFONT, (WPARAM)MonoFont(), TRUE);
+			Layout(hWnd);
+			LoadIntoEditor(hWnd);
+			SetTimer(hWnd, kLiveTimer, 1000, nullptr);
+			PostMessageW(hWnd, WM_TIMER, kLiveTimer, 0);
+			return 0;
+		}
+		case WM_SIZE:
+			Layout(hWnd);
+			return 0;
+		case WM_MOVE:
+			PositionSearch();
+			return 0;
+		case WM_SETFOCUS:
+			SetFocus(GetDlgItem(hWnd, ID_TEXT));
+			return 0;
+		case WM_GETMINMAXINFO:
+			((MINMAXINFO*)lParam)->ptMinTrackSize = { 1030, 400 };
+			return 0;
+		case WM_TIMER:
+			if (wParam == kLiveTimer && !g_livePaused)
+			{
+				HWND hl = GetDlgItem(hWnd, ID_LIVE);
+				std::wstring v = LiveView();
+				if (v != GetText(hl))
+				{
+					SetWindowTextW(hl, v.c_str());
+					int n = GetWindowTextLengthW(hl);
+					SendMessageW(hl, EM_SETSEL, n, n);
+					SendMessageW(hl, EM_SCROLLCARET, 0, 0);
+				}
+			}
+			return 0;
+		case WM_COMMAND:
+			switch (LOWORD(wParam))
+			{
+			case ID_SEARCH:
+				OpenSearch(hWnd);
+				return 0;
+			case ID_PAUSE:
+				g_livePaused = !g_livePaused;
+				SetDlgItemTextW(hWnd, ID_PAUSE, g_livePaused ? L"Resume Live View" : L"Pause Live View");
+				SetStatus(hWnd, g_livePaused ? L"Live view paused. Choose Resume Live View to update it."
+											 : L"Live view resumed.");
+				if (!g_livePaused) PostMessageW(hWnd, WM_TIMER, kLiveTimer, 0);
+				return 0;
+			case ID_TEXT:
+				if (HIWORD(wParam) == EN_CHANGE && !g_loading && !g_dirty)
+				{
+					g_dirty = true;
+					SetTitle(hWnd);
+				}
+				return 0;
+			case ID_VALIDATE:
+			{
+				std::wstring err;
+				LOG_INFO(L"User clicked Check Rules");
+				if (Validate(GetText(GetDlgItem(hWnd, ID_TEXT)), err))
+					SetStatus(hWnd, L"The rules are valid.");
+				else
+				{
+					LOG_WARN(L"Check Rules found errors:\n" + err);
+					SetStatus(hWnd, L"The rules have errors.");
+					MessageBoxW(hWnd, err.c_str(), L"CLIPS Rules - errors", MB_OK | MB_ICONWARNING);
+				}
+				return 0;
+			}
+			case ID_SAVE:
+			{
+				std::wstring text = StripCr(GetText(GetDlgItem(hWnd, ID_TEXT))), err;
+				LOG_INFO(L"User clicked Save & Apply");
+				if (!Validate(text, err))
+				{
+					LOG_WARN(L"Rules not saved because CLIPS reported errors:\n" + err);
+					SetStatus(hWnd, L"Not saved: the rules have errors.");
+					MessageBoxW(hWnd, (L"The rules were not saved because CLIPS reported errors:\n\n" + err).c_str(),
+								L"CLIPS Rules - errors", MB_OK | MB_ICONWARNING);
+					return 0;
+				}
+				if (!WriteRulesFile(RulesPath(), text))
+				{
+					MessageBoxW(hWnd, (L"Could not write " + RulesPath()).c_str(), kEditorTitle, MB_OK | MB_ICONERROR);
+					return 0;
+				}
+				g_dirty = false;
+				SetTitle(hWnd);
+				SetStatus(hWnd, Reload(err) ? L"Saved and applied: " + RulesPath() : L"Saved, but loading failed: " + err);
+				PostMessageW(hWnd, WM_TIMER, kLiveTimer, 0);
+				return 0;
+			}
+			case ID_REVERT:
+				if (g_dirty && MessageBoxW(hWnd, L"Discard your edits and reload the rules file?", kEditorTitle,
+										   MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
+					return 0;
+				LOG_INFO(L"User reloaded the rules from the file into the editor");
+				LoadIntoEditor(hWnd);
+				return 0;
+			case ID_DEFAULTS:
+				if (MessageBoxW(hWnd, L"Replace the editor text with the default rules?\nNothing is saved until you choose Save & Apply.",
+								kEditorTitle, MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
+					return 0;
+				LOG_INFO(L"User restored the default rules in the editor (not saved yet)");
+				SetDlgItemTextW(hWnd, ID_TEXT, ToCrLf(DefaultRulesText()).c_str());
+				g_dirty = true;
+				SetTitle(hWnd);
+				SetStatus(hWnd, L"Default rules restored in the editor (not saved yet).");
+				return 0;
+			case ID_MERGE_DEFAULTS:
+			{
+				const wchar_t* title = L"Merge Default Rules";
+				if (MessageBoxW(hWnd, L"Add the default rules that are missing from the current rules?\n\n"
+									  L"Rules, templates, functions, fact sets and globals you already have are kept as they are. "
+									  L"The merged rules are saved and applied at once.",
+								title, MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
+					return 0;
+				if (!ConfirmDiscard(hWnd)) return 0;
+				LOG_INFO(L"User merging the default rules into the current rules");
+				int added = 0, skipped = 0;
+				std::wstring mergeError;
+				bool ok = AddRules(DefaultRulesText(), added, mergeError, true, &skipped);
+				LoadIntoEditor(hWnd);
+				std::wstring msgText = L"Merged " + std::to_wstring(added) + L" default rule(s) into the current CLIPS rules. "
+									   + std::to_wstring(skipped) + L" item(s) you already have were kept unchanged.";
+				SetStatus(hWnd, msgText);
+				if (!mergeError.empty())
+					msgText += L"\n\n" + mergeError;
+				if (!ok) msgText = L"Merge failed.\n\n" + msgText;
+				else if (!mergeError.empty()) msgText = L"Merge finished with warnings.\n\n" + msgText;
+				ShowReport(hWnd, title, msgText);
+				return 0;
+			}
+			case ID_FOLDER:
+				LOG_INFO(L"User opened the rules folder " + DataFolder());
+				ShellExecuteW(hWnd, L"open", DataFolder().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+				return 0;
+			case ID_CONSOLE:
+				LOG_INFO(L"User opened the CLIPS Console");
+				OpenConsole(hWnd);
+				return 0;
+			case ID_IMPORT:
+			case ID_EXPORT:
+			case ID_MERGE:
+				ImportExportMerge(hWnd, LOWORD(wParam));
+				return 0;
+			}
+			break;
+		case WM_CLOSE:
+			if (ConfirmDiscard(hWnd))
+				DestroyWindow(hWnd);
+			return 0;
+		case WM_DESTROY:
+			KillTimer(hWnd, kLiveTimer);
+			SavePlacement("editor", hWnd);
+			g_editor = nullptr;
+			g_dirty = false;
+			return 0;
+		}
+		return DefWindowProcW(hWnd, msg, wParam, lParam);
+	}
+}
+
+namespace
+{
+	// Splits CLIPS text into top-level constructs, keeping any comment lines in front of each.
+	std::vector<std::wstring> SplitConstructs(const std::wstring& text)
+	{
+		std::vector<std::wstring> constructs;
+		size_t chunkStart = 0;
+		int depth = 0;
+		bool inStr = false;
+		for (size_t i = 0; i < text.size(); ++i)
+		{
+			wchar_t c = text[i];
+			if (inStr)
+			{
+				if (c == L'\\' && i + 1 < text.size()) ++i;
+				else if (c == L'"') inStr = false;
+				continue;
+			}
+			if (c == L';')
+			{
+				while (i < text.size() && text[i] != L'\n') ++i;
+				continue;
+			}
+			if (c == L'"') inStr = true;
+			else if (c == L'(') ++depth;
+			else if (c == L')' && depth > 0 && --depth == 0)
+			{
+				std::wstring chunk = text.substr(chunkStart, i + 1 - chunkStart);
+				size_t b = chunk.find_first_not_of(L" \t\n");
+				if (b != std::wstring::npos) constructs.push_back(chunk.substr(b));
+				chunkStart = i + 1;
+			}
+		}
+		return constructs;
+	}
+
+	// Names a construct defines, such as "deffunction greet" or "defglobal ?*limit*".
+	std::vector<std::wstring> ConstructKeys(const std::wstring& construct)
+	{
+		// Top-level (depth 1) tokens, ignoring comments, strings and nested lists.
+		std::vector<std::wstring> tokens;
+		std::wstring tok;
+		int depth = 0;
+		auto flush = [&]() { if (!tok.empty()) { if (depth == 1) tokens.push_back(tok); tok.clear(); } };
+		for (size_t i = 0; i < construct.size(); ++i)
+		{
+			wchar_t c = construct[i];
+			if (c == L';')
+			{
+				flush();
+				while (i < construct.size() && construct[i] != L'\n') ++i;
+				continue;
+			}
+			if (c == L'"')
+			{
+				flush();
+				for (++i; i < construct.size() && construct[i] != L'"'; ++i)
+					if (construct[i] == L'\\') ++i;
+				continue;
+			}
+			if (c == L'(' || c == L')' || iswspace(c))
+			{
+				flush();
+				if (c == L'(') ++depth;
+				else if (c == L')' && --depth <= 0) break;
+				continue;
+			}
+			tok += c;
+		}
+		std::vector<std::wstring> keys;
+		if (tokens.size() < 2) return keys;
+		const std::wstring& type = tokens[0];
+		if (type == L"defglobal")
+		{
+			for (size_t i = 1; i + 1 < tokens.size(); ++i)
+				if (tokens[i].size() > 3 && tokens[i].compare(0, 2, L"?*") == 0 && tokens[i + 1] == L"=")
+					keys.push_back(type + L" " + tokens[i]);
+		}
+		else if (type == L"defrule" || type == L"deftemplate" || type == L"deffunction" || type == L"deffacts" ||
+				 type == L"defgeneric" || type == L"defclass" || type == L"definstances" || type == L"defmodule")
+			keys.push_back(type + L" " + tokens[1]);
+		return keys;
+	}
+}
+
+bool AddRules(const std::wstring& rulesText, int& added, std::wstring& error, bool skipExisting, int* skipped)
+{
+	added = 0;
+	if (skipped) *skipped = 0;
+	error.clear();
+	std::vector<std::wstring> constructs = SplitConstructs(StripCr(rulesText));
+	std::wstring current = CurrentRulesText();
+
+	std::set<std::wstring> existing;
+	if (skipExisting)
+		for (const auto& c : SplitConstructs(current))
+			for (auto& k : ConstructKeys(c))
+				existing.insert(k);
+
+	std::wstring appended;
+	for (const auto& c : constructs)
+	{
+		std::vector<std::wstring> keys;
+		if (skipExisting)
+		{
+			keys = ConstructKeys(c);
+			if (std::any_of(keys.begin(), keys.end(), [&](const std::wstring& k) { return existing.count(k) > 0; }))
+			{
+				if (skipped) ++*skipped;
+				continue;
+			}
+		}
+		size_t p = c.find(L"(defrule");
+		if (p != std::wstring::npos)
+		{
+			std::wistringstream ns(c.substr(p + 8));
+			std::wstring name;
+			ns >> name;
+			if (name.empty()) continue;
+			std::wstring all = current + appended;
+			bool dup = false;
+			for (size_t at = all.find(L"(defrule " + name); at != std::wstring::npos; at = all.find(L"(defrule " + name, at + 1))
+			{
+				size_t e = at + 9 + name.size();
+				if (e >= all.size() || iswspace(all[e])) { dup = true; break; }
+			}
+			if (dup) { error += L"Skipped duplicate rule " + name + L".\n"; continue; }
+		}
+		std::wstring err;
+		if (!Validate(current + appended + L"\n\n" + c + L"\n", err))
+		{
+			error += L"Skipped a rule with CLIPS errors: " + err + L"\n";
+			continue;
+		}
+		appended += L"\n\n" + c;
+		existing.insert(keys.begin(), keys.end());
+		if (p != std::wstring::npos) ++added;
+	}
+	if (appended.empty())
+	{
+		LOG_INFO(L"Merge added nothing (" + std::to_wstring(skipped ? *skipped : 0) + L" existing item(s) kept)" +
+				 (error.empty() ? L"" : L":\n" + error));
+		return true;
+	}
+	appended += L"\n";
+	if (!WriteRulesFile(RulesPath(), current + appended))
+	{
+		added = 0;
+		error += L"Could not write " + RulesPath() + L".\n";
+		LOG_ERROR(L"Merge failed:\n" + error);
+		return false;
+	}
+	LOG_INFO(L"Merged " + std::to_wstring(added) + L" rule(s) into " + RulesPath() + L" (" +
+			 std::to_wstring(skipped ? *skipped : 0) + L" existing item(s) kept)" + (error.empty() ? L"" : L":\n" + error));
+	std::wstring err;
+	if (!Reload(err))
+		error += L"Rules were saved, but loading failed: " + err + L"\n";
+	if (g_editor)
+	{
+		if (!g_dirty)
+			LoadIntoEditor(g_editor);
+		else
+		{
+			HWND ht = GetDlgItem(g_editor, ID_TEXT);
+			int n = GetWindowTextLengthW(ht);
+			SendMessageW(ht, EM_SETSEL, n, n);
+			std::wstring ins = ToCrLf(appended);
+			SendMessageW(ht, EM_REPLACESEL, FALSE, (LPARAM)ins.c_str());
+		}
+	}
+	return true;
+}
+
+// ---- CLIPS console ---------------------------------------------------------------
+
+namespace
+{
+	enum : int { ID_CON_OUT = 200, ID_CON_IN, ID_CON_RUN, ID_CON_CLEAR, ID_CON_LIVE };
+	const UINT_PTR kConLiveTimer = 1;
+	const UINT     kConLiveMs = 1000;
+	const size_t   kConHistoryMax = 50;   // commands kept in ClipsRules.json
+
+	HWND                      g_console = nullptr;
+	std::wstring              g_conLiveCmd;
+	WNDPROC                   g_conInProc = nullptr;
+	std::vector<std::wstring> g_conHistory;
+	size_t                    g_conHistPos = 0;
+	bool                      g_conHistoryLoaded = false;
+
+	std::wstring ConsoleIntro()
+	{
+		return
+			L"CLIPS " + FromUtf8(ot_version()) + L" console for the live OBS-Talk rules engine. Type a command and press Enter.\n"
+			L"Up and Down recall earlier commands.\n"
+			L"\n"
+			L"Useful commands:\n"
+			L"  (facts)                 facts in working memory\n"
+			L"  (rules)                 names of the loaded rules\n"
+			L"  (ppdefrule name)        show one rule\n"
+			L"  (agenda)                rules waiting to fire\n"
+			L"  (matches name)          what a rule is matching\n"
+			L"  (list-deftemplates)     fact templates\n"
+			L"  (assert (hello world))  add a fact, then (run) to test rules\n"
+			L"  (reset)                 remove all facts and assert the deffacts\n"
+			L"  (run)                   fire the rules on the agenda\n"
+			L"  (+ 2 3)                 any CLIPS function\n"
+			L"\n"
+			L"Rules typed here (defrule ...) stay until the rules file is reloaded; save them in the\n"
+			L"CLIPS Rules window to keep them.\n"
+			L"Disabled for safety: exit (it would close OBS-Talk at once).\n\n";
+	}
+
+	void ConsoleAppend(HWND hWnd, const std::wstring& s)
+	{
+		HWND ho = GetDlgItem(hWnd, ID_CON_OUT);
+		int n = GetWindowTextLengthW(ho);
+		SendMessageW(ho, EM_SETSEL, n, n);
+		SendMessageW(ho, EM_REPLACESEL, FALSE, (LPARAM)ToCrLf(s).c_str());
+		SendMessageW(ho, EM_SCROLLCARET, 0, 0);
+	}
+
+	std::wstring ConsoleExec(const std::wstring& cmd)
+	{
+		std::string out;
+		if (!g_env)
+			out = "The rules engine is not loaded. Fix the rules in the CLIPS Rules window first.\n";
+		else
+			ot_command(g_env, ToUtf8(cmd).c_str(), AppendText, &out);
+		if (!out.empty() && out.back() != '\n') out += '\n';
+		return FromUtf8(out);
+	}
+
+	void ConsoleRun(HWND hWnd)
+	{
+		HWND hi = GetDlgItem(hWnd, ID_CON_IN);
+		std::wstring cmd = GetText(hi);
+		size_t b = cmd.find_first_not_of(L" \t"), e = cmd.find_last_not_of(L" \t");
+		if (b == std::wstring::npos) return;
+		cmd = cmd.substr(b, e - b + 1);
+		if (g_conHistory.empty() || g_conHistory.back() != cmd)
+			g_conHistory.push_back(cmd);
+		g_conHistPos = g_conHistory.size();
+		SetWindowTextW(hi, L"");
+
+		g_conLiveCmd = cmd;
+		LOG_INFO(L"Console command: " + cmd);
+		ConsoleAppend(hWnd, L"CLIPS> " + cmd + L"\n");
+		ConsoleAppend(hWnd, ConsoleExec(cmd));
+	}
+
+	// Live mode: re-run the last command and replace the output with the fresh result.
+	void ConsoleLiveTick(HWND hWnd)
+	{
+		if (g_conLiveCmd.empty()) return;
+		const std::wstring text = ToCrLf(L"CLIPS> " + g_conLiveCmd + L"    (live)\n" + ConsoleExec(g_conLiveCmd));
+		HWND ho = GetDlgItem(hWnd, ID_CON_OUT);
+		if (GetText(ho) == text) return;
+		const int first = (int)SendMessageW(ho, EM_GETFIRSTVISIBLELINE, 0, 0);
+		SetWindowTextW(ho, text.c_str());
+		SendMessageW(ho, EM_LINESCROLL, 0, first);
+	}
+
+	void LoadConsoleHistory()
+	{
+		if (g_conHistoryLoaded) return;
+		g_conHistoryLoaded = true;
+		nlohmann::json cfg = LoadConfig();
+		auto it = cfg.find("consoleHistory");
+		if (it == cfg.end() || !it->is_array()) return;
+		for (const auto& v : *it)
+			if (v.is_string())
+				g_conHistory.push_back(FromUtf8(v.get<std::string>()));
+		g_conHistPos = g_conHistory.size();
+	}
+
+	void SaveConsoleHistory()
+	{
+		nlohmann::json list = nlohmann::json::array();
+		size_t start = g_conHistory.size() > kConHistoryMax ? g_conHistory.size() - kConHistoryMax : 0;
+		for (size_t i = start; i < g_conHistory.size(); ++i)
+			list.push_back(ToUtf8(g_conHistory[i]));
+		nlohmann::json cfg = LoadConfig();
+		cfg["consoleHistory"] = list;
+		SaveConfig(cfg);
+	}
+
+	LRESULT CALLBACK ConsoleInputProc(HWND h, UINT msg, WPARAM wParam, LPARAM lParam)
+	{
+		if (msg == WM_KEYDOWN)
+		{
+			if (wParam == VK_RETURN)
+			{
+				ConsoleRun(GetParent(h));
+				return 0;
+			}
+			if ((wParam == VK_UP || wParam == VK_DOWN) && !g_conHistory.empty())
+			{
+				if (wParam == VK_UP && g_conHistPos > 0) --g_conHistPos;
+				else if (wParam == VK_DOWN && g_conHistPos < g_conHistory.size()) ++g_conHistPos;
+				const std::wstring t = g_conHistPos < g_conHistory.size() ? g_conHistory[g_conHistPos] : L"";
+				SetWindowTextW(h, t.c_str());
+				SendMessageW(h, EM_SETSEL, t.size(), t.size());
+				return 0;
+			}
+		}
+		if (msg == WM_CHAR && (wParam == L'\r' || wParam == L'\n'))
+			return 0;   // no beep on Enter
+		return CallWindowProcW(g_conInProc, h, msg, wParam, lParam);
+	}
+
+	void ConsoleLayout(HWND hWnd)
+	{
+		RECT rc;
+		GetClientRect(hWnd, &rc);
+		const int w = rc.right, h = rc.bottom, m = 8, bh = 26, bw = 80, lw = 60;
+		MoveWindow(GetDlgItem(hWnd, ID_CON_OUT), m, m, w - 2 * m, (std::max)(40, h - bh - 3 * m), TRUE);
+		const int y = h - bh - m;
+		MoveWindow(GetDlgItem(hWnd, ID_CON_IN), m, y, (std::max)(50, w - 2 * bw - lw - 5 * m), bh, TRUE);
+		MoveWindow(GetDlgItem(hWnd, ID_CON_LIVE), w - 2 * bw - lw - 3 * m, y, lw, bh, TRUE);
+		MoveWindow(GetDlgItem(hWnd, ID_CON_RUN), w - 2 * bw - 2 * m, y, bw, bh, TRUE);
+		MoveWindow(GetDlgItem(hWnd, ID_CON_CLEAR), w - bw - m, y, bw, bh, TRUE);
+	}
+
+	LRESULT CALLBACK ConsoleProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
+	{
+		switch (msg)
+		{
+		case WM_CREATE:
+		{
+			HINSTANCE hi = GetModuleHandleW(nullptr);
+			HWND ho = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
+									  WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_HSCROLL | ES_MULTILINE |
+									  ES_READONLY | ES_AUTOVSCROLL | ES_AUTOHSCROLL,
+									  0, 0, 0, 0, hWnd, (HMENU)(UINT_PTR)ID_CON_OUT, hi, nullptr);
+			SendMessageW(ho, WM_SETFONT, (WPARAM)MonoFont(), TRUE);
+			SendMessageW(ho, EM_SETLIMITTEXT, 4 * 1024 * 1024, 0);
+			HWND hin = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
+									   WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
+									   0, 0, 0, 0, hWnd, (HMENU)(UINT_PTR)ID_CON_IN, hi, nullptr);
+			SendMessageW(hin, WM_SETFONT, (WPARAM)MonoFont(), TRUE);
+			g_conInProc = (WNDPROC)SetWindowLongPtrW(hin, GWLP_WNDPROC, (LONG_PTR)ConsoleInputProc);
+			HWND hb = CreateWindowW(L"BUTTON", L"Run", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+									0, 0, 0, 0, hWnd, (HMENU)(UINT_PTR)ID_CON_RUN, hi, nullptr);
+			SendMessageW(hb, WM_SETFONT, (WPARAM)UiFont(), TRUE);
+			hb = CreateWindowW(L"BUTTON", L"Clear", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+							   0, 0, 0, 0, hWnd, (HMENU)(UINT_PTR)ID_CON_CLEAR, hi, nullptr);
+			SendMessageW(hb, WM_SETFONT, (WPARAM)UiFont(), TRUE);
+			hb = CreateWindowW(L"BUTTON", L"Live", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX,
+							   0, 0, 0, 0, hWnd, (HMENU)(UINT_PTR)ID_CON_LIVE, hi, nullptr);
+			SendMessageW(hb, WM_SETFONT, (WPARAM)UiFont(), TRUE);
+			LoadConsoleHistory();
+			ConsoleLayout(hWnd);
+			ConsoleAppend(hWnd, ConsoleIntro());
+			SetFocus(hin);
+			return 0;
+		}
+		case WM_SIZE:
+			ConsoleLayout(hWnd);
+			return 0;
+		case WM_SETFOCUS:
+			SetFocus(GetDlgItem(hWnd, ID_CON_IN));
+			return 0;
+		case WM_GETMINMAXINFO:
+			((MINMAXINFO*)lParam)->ptMinTrackSize = { 500, 300 };
+			return 0;
+		case WM_COMMAND:
+			if (LOWORD(wParam) == ID_CON_RUN)
+			{
+				ConsoleRun(hWnd);
+				SetFocus(GetDlgItem(hWnd, ID_CON_IN));
+				return 0;
+			}
+			if (LOWORD(wParam) == ID_CON_CLEAR)
+			{
+				SetDlgItemTextW(hWnd, ID_CON_OUT, L"");
+				SetFocus(GetDlgItem(hWnd, ID_CON_IN));
+				return 0;
+			}
+			if (LOWORD(wParam) == ID_CON_LIVE)
+			{
+				LOG_INFO(std::wstring(L"User turned console Live mode ") +
+						 (IsDlgButtonChecked(hWnd, ID_CON_LIVE) == BST_CHECKED ? L"on" : L"off"));
+				if (IsDlgButtonChecked(hWnd, ID_CON_LIVE) == BST_CHECKED)
+				{
+					SetTimer(hWnd, kConLiveTimer, kConLiveMs, nullptr);
+					ConsoleLiveTick(hWnd);
+				}
+				else
+					KillTimer(hWnd, kConLiveTimer);
+				SetFocus(GetDlgItem(hWnd, ID_CON_IN));
+				return 0;
+			}
+			break;
+		case WM_TIMER:
+			if (wParam == kConLiveTimer)
+			{
+				ConsoleLiveTick(hWnd);
+				return 0;
+			}
+			break;
+		case WM_DESTROY:
+			KillTimer(hWnd, kConLiveTimer);
+			SavePlacement("console", hWnd);
+			SaveConsoleHistory();
+			g_console = nullptr;
+			return 0;
+		}
+		return DefWindowProcW(hWnd, msg, wParam, lParam);
+	}
+}
+
+void OpenConsole(HWND owner)
+{
+	if (g_console)
+	{
+		ShowWindow(g_console, SW_RESTORE);
+		SetForegroundWindow(g_console);
+		return;
+	}
+	static bool registered = false;
+	HINSTANCE hi = GetModuleHandleW(nullptr);
+	if (!registered)
+	{
+		WNDCLASSEXW wc = { sizeof(wc) };
+		wc.lpfnWndProc = ConsoleProc;
+		wc.hInstance = hi;
+		wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+		wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
+		wc.lpszClassName = L"ObsTalkClipsConsole";
+		registered = RegisterClassExW(&wc) != 0;
+	}
+	g_console = CreateWindowExW(0, L"ObsTalkClipsConsole", L"CLIPS Console", WS_OVERLAPPEDWINDOW,
+								CW_USEDEFAULT, CW_USEDEFAULT, 820, 600, owner, nullptr, hi, nullptr);
+	if (!g_console)
+	{
+		LOG_ERROR(L"Creating the CLIPS Console window failed: " + Logger::Win32Error(GetLastError()));
+		return;
+	}
+	if (!RestorePlacement("console", g_console))
+		ShowWindow(g_console, SW_SHOWNORMAL);
+}
+
+void OpenEditor(HWND owner)
+{
+	if (g_editor)
+	{
+		ShowWindow(g_editor, SW_RESTORE);
+		SetForegroundWindow(g_editor);
+		return;
+	}
+	static bool registered = false;
+	HINSTANCE hi = GetModuleHandleW(nullptr);
+	if (!registered)
+	{
+		WNDCLASSEXW wc = { sizeof(wc) };
+		wc.lpfnWndProc = EditorProc;
+		wc.hInstance = hi;
+		wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+		wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
+		wc.hIcon = (HICON)SendMessageW(owner, WM_GETICON, ICON_BIG, 0);
+		wc.lpszClassName = L"ObsTalkClipsRules";
+		registered = RegisterClassExW(&wc) != 0;
+	}
+	g_editor = CreateWindowExW(0, L"ObsTalkClipsRules", kEditorTitle, WS_OVERLAPPEDWINDOW,
+							   CW_USEDEFAULT, CW_USEDEFAULT, 1120, 760, owner, nullptr, hi, nullptr);
+	if (!g_editor)
+	{
+		LOG_ERROR(L"Creating the CLIPS Rules window failed: " + Logger::Win32Error(GetLastError()));
+		return;
+	}
+	if (!RestorePlacement("editor", g_editor))
+		ShowWindow(g_editor, SW_SHOWNORMAL);
+}
+
+bool ConfirmClose()
+{
+	if (!g_editor || !g_dirty) return true;
+	ShowWindow(g_editor, SW_RESTORE);
+	SetForegroundWindow(g_editor);
+	return ConfirmDiscard(g_editor);
+}
+}

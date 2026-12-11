@@ -1,0 +1,56 @@
+#pragma once
+
+#include <windows.h>
+#include <string>
+
+// CLIPS 6.4 rules engine for OBS-Talk, with a rules editor window and a CLIPS console.
+// The rules file and the window settings are kept in the Windows app data folder:
+// %APPDATA%\OBS-Talk\OBS-Talk Rules.clp and %APPDATA%\OBS-Talk\ClipsRules.json.
+// Every function must be called on the UI thread.
+namespace ClipsEngine
+{
+	// %APPDATA%\OBS-Talk (created when missing).
+	std::wstring DataFolder();
+	std::wstring RulesPath();
+	std::wstring ConfigPath();
+	// Text written to a new rules file (comments only; no rules yet).
+	std::wstring DefaultRulesText();
+
+	// Loads the rules file, creating it when it does not exist. Call once at startup.
+	void Initialize();
+	// Destroys the engine. Call when the application closes.
+	void Shutdown();
+
+	// Loads the current rules file into a fresh engine and resets it. Returns false
+	// with the CLIPS error text on failure (the previous rules stay active).
+	bool Reload(std::wstring& error);
+	// Checks rules text without changing the active rules.
+	bool Validate(const std::wstring& text, std::wstring& error);
+	// Last load error ("" when the rules are loaded).
+	std::wstring LoadError();
+
+	// Current rules file text (the default text when the file does not exist yet).
+	std::wstring CurrentRulesText();
+	// Appends constructs to the rules file, skipping duplicate rules and constructs
+	// with CLIPS errors, then reloads. 'added' = defrules added. With skipExisting,
+	// any construct whose name is already in the current rules is kept as it is
+	// and counted in 'skipped'.
+	bool AddRules(const std::wstring& rulesText, int& added, std::wstring& error,
+				  bool skipExisting = false, int* skipped = nullptr);
+
+	// Working memory access for the application.
+	void Reset();
+	bool Assert(const std::wstring& fact);
+	long long Run(long long limit = -1);
+
+	// Engine state, facts and recent engine messages, for the rules editor.
+	std::wstring LiveView();
+
+	// Opens (or brings forward) the CLIPS rules editor window.
+	void OpenEditor(HWND owner);
+	// Opens the CLIPS console: type commands such as (facts) or (rules) to run
+	// them in the live rules engine.
+	void OpenConsole(HWND owner);
+	// Asks about unsaved rules edits before the application closes; false = cancel.
+	bool ConfirmClose();
+}

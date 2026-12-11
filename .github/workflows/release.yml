@@ -1,0 +1,60 @@
+name: Release
+
+# Builds OBS-Talk and publishes a GitHub release when a version tag (v1.2.3) is pushed.
+# The app's updater (OBS-Talk/Updater.cpp) downloads OBS-Talk.exe from the latest release and
+# verifies it against OBS-Talk.exe.sha256.
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-2025-vs2026
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check the tag matches Version.h
+        id: version
+        shell: pwsh
+        run: |
+          $tag = '${{ github.ref_name }}'
+          $m = Select-String -Path OBS-Talk/Version.h -Pattern '#define OBSTALK_VERSION_STRING "([^"]+)"'
+          if (-not $m) { throw 'OBSTALK_VERSION_STRING not found in OBS-Talk/Version.h' }
+          $version = $m.Matches[0].Groups[1].Value
+          if ($tag -ne "v$version") {
+            throw "Tag $tag does not match OBSTALK_VERSION_STRING ""$version"" in OBS-Talk/Version.h. Update Version.h, commit, and tag v$version."
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - uses: microsoft/setup-msbuild@v2
+
+      - name: Build Release x64
+        run: msbuild OBS-Talk.sln /m /nologo /p:Configuration=Release /p:Platform=x64
+
+      - name: Compute SHA-256
+        shell: pwsh
+        run: |
+          $exe = 'x64/Release/OBS-Talk.exe'
+          $info = (Get-Item $exe).VersionInfo
+          if ($info.ProductVersion -ne '${{ steps.version.outputs.version }}') {
+            throw "Built exe reports version $($info.ProductVersion), expected ${{ steps.version.outputs.version }}"
+          }
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -Path "$exe.sha256" -Value "$hash  OBS-Talk.exe" -NoNewline -Encoding ascii
+          Write-Host "SHA-256: $hash"
+
+      - name: Publish the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create '${{ github.ref_name }}' `
+            'x64/Release/OBS-Talk.exe' 'x64/Release/OBS-Talk.exe.sha256' `
+            --title 'OBS-Talk ${{ steps.version.outputs.version }}' `
+            --generate-notes `
+            --latest
