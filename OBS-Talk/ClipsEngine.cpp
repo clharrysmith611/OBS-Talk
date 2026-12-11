@@ -12,6 +12,8 @@
 #include <algorithm>
 #include <deque>
 #include <fstream>
+#include <functional>
+#include <map>
 #include <set>
 #include <sstream>
 #include <vector>
@@ -34,6 +36,12 @@ namespace
 	std::string  g_errText;                             // text the live engine wrote to its error/warning routers
 	std::string  g_outText;                             // partial line printed to t by the live engine's rules
 	std::deque<LogLine> g_log;                          // recent engine messages for the live view
+	std::map<std::wstring, std::wstring> g_stateFacts;  // relation -> fact kept by SetStateFact
+	std::function<bool(const std::string&, const std::string&)> g_obsRequest;
+
+	// Raise this whenever DefaultRuleConstructs() gains new constructs, so existing users get them
+	// once at the next start (ClipsRules.json "defaultRulesVersion").
+	constexpr int kDefaultRulesVersion = 1;
 
 	HWND  g_editor = nullptr;
 	bool  g_dirty = false;
@@ -139,6 +147,60 @@ namespace
 	void* NewEnvironment(std::string* errSink, bool live)
 	{
 		return ot_create(AppendText, errSink, live ? LiveOutput : nullptr, nullptr);
+	}
+
+	// (obs-request ...) from a rule; see SetObsRequestHandler.
+	int ObsRequest(void*, const char* requestType, const char* jsonData)
+	{
+		const std::string type = requestType ? requestType : "";
+		const std::string data = jsonData ? jsonData : "";
+		LOG_INFO("Rule requested OBS " + type + (data.empty() ? std::string() : " with " + data));
+		if (!g_obsRequest)
+		{
+			LOG_WARN("obs-request " + type + " ignored: no OBS request handler");
+			return 0;
+		}
+		try
+		{
+			return g_obsRequest(type, data) ? 1 : 0;
+		}
+		catch (const std::exception& e)
+		{
+			LOG_ERROR("obs-request " + type + " failed: " + e.what());
+			return 0;
+		}
+	}
+
+	// Asserts the facts kept by SetStateFact again (after a reset cleared working memory).
+	void ApplyStateFacts()
+	{
+		if (!g_env) return;
+		for (const auto& [relation, fact] : g_stateFacts)
+			if (!ot_replace_fact(g_env, ToUtf8(relation).c_str(), ToUtf8(fact).c_str()))
+				LOG_WARN(L"Could not assert the state fact " + fact);
+	}
+
+	// "Turn off  Recording." -> "turn off recording": lowercase letters, digits and apostrophes
+	// separated by single spaces, so it can be compared with speech-command phrases.
+	std::wstring NormalizeSpeech(const std::wstring& text)
+	{
+		std::wstring lower = text;
+		if (!lower.empty())
+			CharLowerBuffW(lower.data(), (DWORD)lower.size());
+		std::wstring o;
+		bool space = false;
+		for (wchar_t c : lower)
+		{
+			if (iswalnum(c) || c == L'\'')
+			{
+				if (space && !o.empty()) o += L' ';
+				o += c;
+				space = false;
+			}
+			else
+				space = true;
+		}
+		return o;
 	}
 
 	// Loads the rules text; false with CLIPS's messages.
@@ -307,7 +369,7 @@ std::wstring DefaultRulesText()
 		L"; Add deftemplate, deffacts, deffunction and defrule constructs below.\n"
 		L"; Text after a semicolon is a comment.\n"
 		L";\n"
-		L"; No rules have been defined yet.\n"
+		L"; The default speech commands and recording rules are at the end of this file.\n"
 		L"\n"
 		L"; ============================================================================\n"
 		L"; INSTRUCTIONS FOR AN AI ASSISTANT WRITING RULES FOR THIS FILE\n"
@@ -321,10 +383,18 @@ std::wstring DefaultRulesText()
 		L";   construct must be valid on its own.\n"
 		L"; - After loading, OBS-Talk runs (reset), which asserts every deffacts.\n"
 		L";   CLIPS 6.4 has no (initial-fact); do not match on it.\n"
-		L"; - Rules fire when OBS-Talk runs the agenda or when the user types (run)\n"
-		L";   in the CLIPS Console. OBS-Talk does not assert any facts of its own yet,\n"
-		L";   so a rule must match facts from deffacts in this file or facts the user\n"
-		L";   asserts in the console, until OBS-Talk documents facts here.\n"
+		L"; - Rules fire when OBS-Talk runs the agenda (after every fact it asserts)\n"
+		L";   or when the user types (run) in the CLIPS Console. Facts OBS-Talk asserts:\n"
+		L";     (speech-heard \"words\")  each phrase the microphone hears: lowercase,\n"
+		L";                             no punctuation, single spaces.\n"
+		L";     (obs-recording on|off)  OBS recording state; absent while not connected.\n"
+		L"; - (obs-request \"RequestType\") sends an obs-websocket v5 request to OBS,\n"
+		L";   such as \"StartRecord\". Pass requestData as a JSON string:\n"
+		L";   (obs-request \"SetCurrentProgramScene\" \"{\\\"sceneName\\\":\\\"Game\\\"}\")\n"
+		L";   It returns TRUE when sent and FALSE when OBS is not connected.\n"
+		L"; - Speech commands: add (speech-command (phrase \"words\") (command name))\n"
+		L";   facts in a new deffacts, and a defrule that matches ?c <- (command name),\n"
+		L";   retracts ?c and does the work. See the SPEECH COMMANDS section below.\n"
 		L"; - (printout t ...) lines appear as \"Output:\" messages in the live view of\n"
 		L";   the CLIPS Rules window. (exit) is disabled.\n"
 		L";\n"
@@ -369,14 +439,163 @@ std::wstring DefaultRulesText()
 		L";    (printout t \"Hello, \" ?who \"!\" crlf))\n"
 		L";\n"
 		L"; Test it in the CLIPS Console: (assert (hello world)) then (run).\n"
-		L"; ============================================================================\n";
+		L"; ============================================================================\n"
+		+ DefaultRuleConstructs();
+}
+
+std::wstring DefaultRuleConstructs()
+{
+	return
+		L"\n"
+		L"; ============================================================================\n"
+		L"; SPEECH COMMANDS\n"
+		L"; ============================================================================\n"
+		L"; speech-to-command turns a heard phrase listed in a speech-command fact into\n"
+		L"; (command <name>). A rule for that command does the work and retracts it.\n"
+		L"\n"
+		L"; A spoken phrase and the command it runs.\n"
+		L"(deftemplate speech-command \"A spoken phrase (lowercase, no punctuation) and the command it runs.\"\n"
+		L"   (slot phrase (type STRING))\n"
+		L"   (slot command (type SYMBOL)))\n"
+		L"\n"
+		L"; Turns a heard phrase into its command.\n"
+		L"(defrule speech-to-command \"Turns a heard phrase listed in a speech-command fact into (command <name>).\"\n"
+		L"   (declare (salience 10))\n"
+		L"   ?h <- (speech-heard ?text)\n"
+		L"   (speech-command (phrase ?text) (command ?command))\n"
+		L"   =>\n"
+		L"   (retract ?h)\n"
+		L"   (assert (command ?command))\n"
+		L"   (printout t \"Speech command \\\"\" ?text \"\\\": \" ?command crlf))\n"
+		L"\n"
+		L"; Removes heard phrases that are not speech commands.\n"
+		L"(defrule speech-not-a-command \"Removes a heard phrase that matches no speech-command.\"\n"
+		L"   (declare (salience -10))\n"
+		L"   ?h <- (speech-heard ?)\n"
+		L"   =>\n"
+		L"   (retract ?h))\n"
+		L"\n"
+		L"; Removes commands that no rule handled.\n"
+		L"(defrule command-not-handled \"Removes a (command ...) fact that no rule handled.\"\n"
+		L"   (declare (salience -10))\n"
+		L"   ?c <- (command ?command)\n"
+		L"   =>\n"
+		L"   (retract ?c)\n"
+		L"   (printout t \"No rule handles the command \" ?command crlf))\n"
+		L"\n"
+		L"; ============================================================================\n"
+		L"; RECORDING\n"
+		L"; ============================================================================\n"
+		L"\n"
+		L"; Spoken phrases that start, stop or toggle recording.\n"
+		L"(deffacts recording-speech-commands \"Spoken phrases that start, stop or toggle recording in OBS.\"\n"
+		L"   (speech-command (phrase \"start recording\") (command start-recording))\n"
+		L"   (speech-command (phrase \"start the recording\") (command start-recording))\n"
+		L"   (speech-command (phrase \"start a recording\") (command start-recording))\n"
+		L"   (speech-command (phrase \"start recording now\") (command start-recording))\n"
+		L"   (speech-command (phrase \"begin recording\") (command start-recording))\n"
+		L"   (speech-command (phrase \"begin the recording\") (command start-recording))\n"
+		L"   (speech-command (phrase \"turn on recording\") (command start-recording))\n"
+		L"   (speech-command (phrase \"turn on the recording\") (command start-recording))\n"
+		L"   (speech-command (phrase \"turn recording on\") (command start-recording))\n"
+		L"   (speech-command (phrase \"stop recording\") (command stop-recording))\n"
+		L"   (speech-command (phrase \"stop the recording\") (command stop-recording))\n"
+		L"   (speech-command (phrase \"stop recording now\") (command stop-recording))\n"
+		L"   (speech-command (phrase \"end recording\") (command stop-recording))\n"
+		L"   (speech-command (phrase \"end the recording\") (command stop-recording))\n"
+		L"   (speech-command (phrase \"finish recording\") (command stop-recording))\n"
+		L"   (speech-command (phrase \"turn off recording\") (command stop-recording))\n"
+		L"   (speech-command (phrase \"turn off the recording\") (command stop-recording))\n"
+		L"   (speech-command (phrase \"turn recording off\") (command stop-recording))\n"
+		L"   (speech-command (phrase \"toggle recording\") (command toggle-recording))\n"
+		L"   (speech-command (phrase \"toggle the recording\") (command toggle-recording))\n"
+		L"   (speech-command (phrase \"toggle record\") (command toggle-recording)))\n"
+		L"\n"
+		L"; Starts recording unless OBS is already recording.\n"
+		L"(defrule start-recording \"Starts recording in OBS unless it is already recording.\"\n"
+		L"   ?c <- (command start-recording)\n"
+		L"   (not (obs-recording on))\n"
+		L"   =>\n"
+		L"   (retract ?c)\n"
+		L"   (if (obs-request \"StartRecord\")\n"
+		L"      then (printout t \"Starting the recording\" crlf)\n"
+		L"      else (printout t \"Cannot start recording: not connected to OBS\" crlf)))\n"
+		L"\n"
+		L"; Says so when asked to start recording while OBS is already recording.\n"
+		L"(defrule start-recording-already-on \"Ignores start-recording while OBS is already recording.\"\n"
+		L"   ?c <- (command start-recording)\n"
+		L"   (obs-recording on)\n"
+		L"   =>\n"
+		L"   (retract ?c)\n"
+		L"   (printout t \"OBS is already recording\" crlf))\n"
+		L"\n"
+		L"; Stops recording unless OBS is known to be stopped.\n"
+		L"(defrule stop-recording \"Stops recording in OBS unless it is already stopped.\"\n"
+		L"   ?c <- (command stop-recording)\n"
+		L"   (not (obs-recording off))\n"
+		L"   =>\n"
+		L"   (retract ?c)\n"
+		L"   (if (obs-request \"StopRecord\")\n"
+		L"      then (printout t \"Stopping the recording\" crlf)\n"
+		L"      else (printout t \"Cannot stop recording: not connected to OBS\" crlf)))\n"
+		L"\n"
+		L"; Says so when asked to stop recording while OBS is not recording.\n"
+		L"(defrule stop-recording-already-off \"Ignores stop-recording while OBS is not recording.\"\n"
+		L"   ?c <- (command stop-recording)\n"
+		L"   (obs-recording off)\n"
+		L"   =>\n"
+		L"   (retract ?c)\n"
+		L"   (printout t \"OBS is not recording\" crlf))\n"
+		L"\n"
+		L"; Starts recording when stopped, and stops it when recording.\n"
+		L"(defrule toggle-recording \"Toggles recording in OBS.\"\n"
+		L"   ?c <- (command toggle-recording)\n"
+		L"   =>\n"
+		L"   (retract ?c)\n"
+		L"   (if (obs-request \"ToggleRecord\")\n"
+		L"      then (printout t \"Toggling the recording\" crlf)\n"
+		L"      else (printout t \"Cannot toggle recording: not connected to OBS\" crlf)))\n";
 }
 
 void Initialize()
 {
 	LOG_INFO(L"Starting CLIPS " + FromUtf8(ot_version()));
+	ot_set_request_handler(ObsRequest, nullptr);
+	const bool existed = GetFileAttributesW(RulesPath().c_str()) != INVALID_FILE_ATTRIBUTES;
 	std::wstring err;
 	Reload(err);
+
+	nlohmann::json cfg = LoadConfig();
+	int version = 0;
+	try { version = cfg.value("defaultRulesVersion", 0); }
+	catch (...) { LOG_WARN(L"defaultRulesVersion in " + ConfigPath() + L" is not a number; treating it as 0"); }
+	if (version >= kDefaultRulesVersion)
+		return;
+	if (existed)
+	{
+		if (!g_loadError.empty())
+		{
+			LOG_WARN(L"New default rules (version " + std::to_wstring(kDefaultRulesVersion) +
+					 L") not merged: the rules file has errors. They will be merged at the next start.");
+			return;
+		}
+		LOG_INFO(L"Merging default rules version " + std::to_wstring(kDefaultRulesVersion) + L" (had version " +
+				 std::to_wstring(version) + L")");
+		int added = 0, skipped = 0;
+		std::wstring mergeError;
+		if (!AddRules(DefaultRuleConstructs(), added, mergeError, true, &skipped))
+		{
+			AddLog(L"Could not merge the new default rules: " + mergeError, Logger::Level::Error);
+			return;
+		}
+		AddLog(L"Added " + std::to_wstring(added) + L" new default rule(s); kept " + std::to_wstring(skipped) +
+			   L" existing item(s).");
+		if (!mergeError.empty())
+			AddLog(L"Default rules merge warnings: " + mergeError, Logger::Level::Warning);
+	}
+	cfg = LoadConfig();
+	cfg["defaultRulesVersion"] = kDefaultRulesVersion;
+	SaveConfig(cfg);
 }
 
 void Shutdown()
@@ -424,6 +643,7 @@ bool Reload(std::wstring& error)
 	g_env = env;
 	g_outText.clear();
 	ot_reset(g_env);
+	ApplyStateFacts();
 	g_loadError.clear();
 	AddLog(L"Rules loaded from " + path);
 	return true;
@@ -460,7 +680,11 @@ std::wstring CurrentRulesText()
 void Reset()
 {
 	LOG_DEBUG(L"Reset working memory");
-	if (g_env) ot_reset(g_env);
+	if (g_env)
+	{
+		ot_reset(g_env);
+		ApplyStateFacts();
+	}
 	else LOG_WARN(L"Reset ignored: the rules engine is not loaded");
 }
 
@@ -484,6 +708,46 @@ long long Run(long long limit)
 	const long long fired = ot_run(g_env, limit);
 	LOG_DEBUG(L"Run fired " + std::to_wstring(fired) + L" rule(s) (limit " + std::to_wstring(limit) + L")");
 	return fired;
+}
+
+void SetStateFact(const std::wstring& relation, const std::wstring& fact)
+{
+	auto it = g_stateFacts.find(relation);
+	if (fact.empty() ? it == g_stateFacts.end() : it != g_stateFacts.end() && it->second == fact)
+		return;
+	if (fact.empty()) g_stateFacts.erase(it);
+	else g_stateFacts[relation] = fact;
+	LOG_INFO(fact.empty() ? L"State fact removed: " + relation : L"State fact: " + fact);
+	if (!g_env)
+	{
+		LOG_WARN(L"State fact not applied: the rules engine is not loaded");
+		return;
+	}
+	if (!ot_replace_fact(g_env, ToUtf8(relation).c_str(), ToUtf8(fact).c_str()))
+		LOG_WARN(L"Could not assert the state fact " + fact);
+	Run();
+	FlushErrors();
+}
+
+void Heard(const std::wstring& text)
+{
+	const std::wstring phrase = NormalizeSpeech(text);
+	if (phrase.empty())
+	{
+		LOG_DEBUG(L"Ignored a recognized phrase with no words: \"" + text + L"\"");
+		return;
+	}
+	AddLog(L"Heard: \"" + phrase + L"\"");
+	if (!Assert(L"(speech-heard \"" + phrase + L"\")"))
+		return;
+	const long long fired = Run();
+	FlushErrors();
+	LOG_INFO(L"Heard \"" + phrase + L"\"; " + std::to_wstring(fired) + L" rule(s) fired");
+}
+
+void SetObsRequestHandler(std::function<bool(const std::string& requestType, const std::string& jsonData)> handler)
+{
+	g_obsRequest = std::move(handler);
 }
 
 std::wstring LiveView()
@@ -1294,7 +1558,7 @@ namespace
 				LOG_INFO(L"User merging the default rules into the current rules");
 				int added = 0, skipped = 0;
 				std::wstring mergeError;
-				bool ok = AddRules(DefaultRulesText(), added, mergeError, true, &skipped);
+				bool ok = AddRules(DefaultRuleConstructs(), added, mergeError, true, &skipped);
 				LoadIntoEditor(hWnd);
 				std::wstring msgText = L"Merged " + std::to_wstring(added) + L" default rule(s) into the current CLIPS rules. "
 									   + std::to_wstring(skipped) + L" item(s) you already have were kept unchanged.";

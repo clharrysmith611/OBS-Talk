@@ -19,6 +19,31 @@ static const char *const kOtBlocked[] =
    NULL
 };
 
+static ot_request_fn g_otRequestFn = NULL;
+static void *g_otRequestCtx = NULL;
+
+void ot_set_request_handler(ot_request_fn fn, void *ctx)
+{
+   g_otRequestFn = fn;
+   g_otRequestCtx = ctx;
+}
+
+/* (obs-request "RequestType" ["{json requestData}"]) -> TRUE when sent. */
+static void OtObsRequest(Environment *env, UDFContext *context, UDFValue *returnValue)
+{
+   UDFValue type, data;
+   const char *json = NULL;
+   bool sent;
+   if (! UDFFirstArgument(context, LEXEME_BITS, &type)) return;
+   if (UDFHasNextArgument(context))
+     {
+      if (! UDFNextArgument(context, STRING_BIT, &data)) return;
+      json = data.lexemeValue->contents;
+     }
+   sent = g_otRequestFn && g_otRequestFn(g_otRequestCtx, type.lexemeValue->contents, json) != 0;
+   returnValue->lexemeValue = CreateBoolean(env, sent);
+}
+
 static bool OtErrQuery(Environment *env, const char *name, void *ctx)
 {
    OtContext *c = (OtContext *) ctx;
@@ -60,6 +85,7 @@ void *ot_create(ot_text_fn errFn, void *errCtx, ot_text_fn outFn, void *outCtx)
    AddRouter(env, "obstalk-output", 30, OtOutQuery, OtOutWrite, NULL, NULL, NULL, c);
    for (i = 0; kOtBlocked[i]; i++)
 	  RemoveUDF(env, kOtBlocked[i]);
+   AddUDF(env, "obs-request", "b", 1, 2, ";sy;s", OtObsRequest, "OtObsRequest", NULL);
    return env;
 }
 
@@ -78,6 +104,25 @@ void ot_reset(void *env) { Reset((Environment *) env); }
 int ot_assert(void *env, const char *fact)
 {
    return AssertString((Environment *) env, fact) != NULL;
+}
+
+int ot_replace_fact(void *env, const char *relation, const char *fact)
+{
+   Environment *e = (Environment *) env;
+   Fact *f = GetNextFact(e, NULL);
+   /* Retracting can retract other facts (logical support), so rescan after each one. */
+   while (f)
+     {
+      if (strcmp(DeftemplateName(FactDeftemplate(f)), relation) == 0)
+        {
+         Retract(f);
+         f = GetNextFact(e, NULL);
+        }
+      else
+        f = GetNextFact(e, f);
+     }
+   if (! fact || ! *fact) return 1;
+   return AssertString(e, fact) != NULL;
 }
 
 long long ot_run(void *env, long long limit) { return Run((Environment *) env, limit); }

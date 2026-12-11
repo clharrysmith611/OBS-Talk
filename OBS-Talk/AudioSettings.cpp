@@ -34,6 +34,7 @@ namespace
 	bool                g_loaded = false;
 	Device              g_selected;        // empty id = Windows default recording device
 	std::vector<Device> g_comboDevices;    // combo items after the "Default" entry
+	std::function<void(const std::wstring&)> g_onChanged;   // SetOnInputDeviceChanged
 
 	std::string ToUtf8(const std::wstring& w)
 	{
@@ -194,7 +195,12 @@ namespace
 		g_selected = index == 0 || index > (int)g_comboDevices.size() ? Device{} : g_comboDevices[index - 1];
 		auto describe = [](const Device& d) { return d.id.empty() ? std::wstring(L"Windows default") : d.name + L" (" + d.id + L")"; };
 		LOG_INFO(L"User saved microphone: " + describe(g_selected) + L"; previous: " + describe(previous));
-		if (SaveSettings()) return true;
+		if (SaveSettings())
+		{
+			if (g_onChanged && g_selected.id != previous.id)
+				g_onChanged(g_selected.id);
+			return true;
+		}
 		g_selected = previous;
 		MessageBoxW(hWnd, (L"Could not save the microphone setting to\n" + SettingsPath()).c_str(),
 					L"Microphone", MB_OK | MB_ICONERROR);
@@ -274,6 +280,11 @@ std::wstring InputDeviceId()
 {
 	EnsureLoaded();
 	return g_selected.id;
+}
+
+void SetOnInputDeviceChanged(std::function<void(const std::wstring& endpointId)> handler)
+{
+	g_onChanged = std::move(handler);
 }
 
 HWND Window()

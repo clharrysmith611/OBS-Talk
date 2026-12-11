@@ -7,6 +7,12 @@
 extern "C" {
 #endif
 typedef void (*ot_text_fn)(void *ctx, const char *text);
+/* Sends an obs-websocket request: requestType such as "StartRecord", and
+   jsonData (requestData as a JSON object) or NULL. Returns 0 when it was not sent. */
+typedef int (*ot_request_fn)(void *ctx, const char *requestType, const char *jsonData);
+/* Handler for the CLIPS function (obs-request "Type" ["{json}"]) in every
+   environment. Without a handler, obs-request returns FALSE. */
+void  ot_set_request_handler(ot_request_fn fn, void *ctx);
 /* CLIPS version, e.g. "6.4.2". */
 const char *ot_version(void);
 /* Creates an environment. Error and warning text goes to errFn; text the
@@ -18,6 +24,10 @@ int   ot_load(void *env, const char *text);
 void  ot_reset(void *env);
 /* Asserts a fact such as "(obs recording on)". Returns 0 on failure. */
 int   ot_assert(void *env, const char *fact);
+/* Retracts every fact whose relation (first symbol or template name) is
+   relation, then asserts fact unless it is NULL or empty. Returns 0 when the
+   assert failed. */
+int   ot_replace_fact(void *env, const char *relation, const char *fact);
 /* Runs the agenda (limit -1 = no limit); returns the number of rules fired. */
 long long ot_run(void *env, long long limit);
 /* Evaluates an expression that returns an integer. Returns 0 on failure. */

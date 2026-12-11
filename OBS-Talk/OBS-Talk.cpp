@@ -11,6 +11,7 @@
 #include "ClipsEngine.h"
 #include "ObsConnection.h"
 #include "AudioSettings.h"
+#include "SpeechRecognizer.h"
 #include "Updater.h"
 #include "Version.h"
 
@@ -27,6 +28,7 @@
 #define WM_APP_OBS_CONNECTION       (WM_APP + 1)    // wParam = ObsWebSocket::ConnectionState
 #define WM_APP_OBS_RECORDING        (WM_APP + 2)    // wParam = recording active (0/1)
 #define WM_APP_OBS_REQUEST_FAILED   (WM_APP + 3)
+#define WM_APP_SPEECH_RECOGNIZED    (WM_APP + 4)    // posted by the SpeechRecognizer thread
 
 constexpr UINT_PTR RecordStatusTimer = 1;
 
@@ -38,6 +40,7 @@ HWND g_hWnd = nullptr;
 HWND g_hStatus = nullptr;                       // status bar along the bottom of the main window
 HFONT g_hFont = nullptr;
 ObsWebSocket g_obs;
+SpeechRecognizer g_speech;
 std::atomic<bool> g_closing{ false };
 
 // Forward declarations of functions included in this code module:
@@ -222,9 +225,32 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
         };
         ObsConnection::Initialize(hWnd, g_hStatus, g_obs);
         Updater::Initialize(hWnd);
-        // TODO: When a SpeechRecognizer is created, call
-        // recognizer.SetInputDevice(AudioSettings::InputDeviceId()) before Start(), and again after the
-        // user saves a new microphone in File > Microphone (AudioSettings has no change notification yet).
+
+        // CLIPS rules send OBS requests with (obs-request "Type" ["{json}"]).
+        ClipsEngine::SetObsRequestHandler([](const std::string& requestType, const std::string& jsonData)
+        {
+            if (jsonData.empty())
+                return g_obs.SendRequest(requestType);
+            nlohmann::json data = nlohmann::json::parse(jsonData, nullptr, false);
+            if (!data.is_object())
+            {
+                LOG_WARN("obs-request " + requestType + " not sent: requestData is not a JSON object: " + jsonData);
+                return false;
+            }
+            return g_obs.SendRequest(requestType, data);
+        });
+
+        // Speech commands: each recognized phrase goes to the CLIPS rules (ClipsEngine::Heard).
+        g_speech.OnRecognized = [hWnd](const std::wstring& text)
+        {
+            if (g_closing) return;
+            auto payload = new std::wstring(text);
+            if (!PostMessageW(hWnd, WM_APP_SPEECH_RECOGNIZED, 0, (LPARAM)payload))
+                delete payload;
+        };
+        g_speech.SetInputDevice(AudioSettings::InputDeviceId());
+        AudioSettings::SetOnInputDeviceChanged([](const std::wstring& endpointId) { g_speech.SetInputDevice(endpointId); });
+        g_speech.Start();
         break;
     case WM_APP_OBS_CONNECTION:
         {
@@ -238,6 +264,13 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
             std::unique_ptr<std::wstring> state(reinterpret_cast<std::wstring*>(lParam));
             SetDlgItemTextW(hWnd, IDC_RECORD_STATUS, state->c_str());
             SetDlgItemTextW(hWnd, IDC_RECORD_BUTTON, wParam ? L"Stop Recording" : L"Start Recording");
+            ClipsEngine::SetStateFact(L"obs-recording", wParam ? L"(obs-recording on)" : L"(obs-recording off)");
+        }
+        break;
+    case WM_APP_SPEECH_RECOGNIZED:
+        {
+            std::unique_ptr<std::wstring> text(reinterpret_cast<std::wstring*>(lParam));
+            ClipsEngine::Heard(*text);
         }
         break;
     case WM_APP_OBS_REQUEST_FAILED:
@@ -333,6 +366,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
     case WM_DESTROY:
         LOG_INFO(L"Main window closing; shutting down all subsystems");
         g_closing = true;
+        g_speech.Stop();
         Updater::Shutdown();
         ObsConnection::Shutdown();
         AudioSettings::Shutdown();
@@ -387,6 +421,7 @@ void UpdateConnectionUi(HWND hWnd)
     {
         SetDlgItemTextW(hWnd, IDC_RECORD_BUTTON, L"Toggle Recording");
         SetDlgItemTextW(hWnd, IDC_RECORD_STATUS, L"Not connected to OBS");
+        ClipsEngine::SetStateFact(L"obs-recording", L"");
     }
 }
 

@@ -1,0 +1,154 @@
+# Adding speech commands and CLIPS rules
+
+Read this every time you are asked to add or change a speech command or a CLIPS rule in OBS-Talk.
+Make every file change yourself; never ask the user to edit or add files.
+
+## How a speech command flows
+
+1. `SpeechRecognizer` (SAPI dictation, background thread) recognizes a phrase and calls `OnRecognized`.
+2. `OBS-Talk.cpp` posts `WM_APP_SPEECH_RECOGNIZED` to the UI thread, which calls `ClipsEngine::Heard(text)`.
+3. `Heard` normalizes the text (lowercase; letters, digits and apostrophes only; single spaces), so
+   `"Turn off  Recording."` becomes `turn off recording`. Then it asserts `(speech-heard "turn off recording")` and runs the rules.
+4. The `speech-to-command` rule (salience 10) finds a matching
+   `(speech-command (phrase "turn off recording") (command stop-recording))` fact, retracts the heard fact
+   and asserts `(command stop-recording)`.
+5. A command rule (for example `stop-recording`) matches `?c <- (command stop-recording)`, retracts `?c` and
+   calls `(obs-request "StopRecord")`. That goes through `obstalk_bridge.c` -> `ClipsEngine` -> the handler in
+   `OBS-Talk.cpp` -> `ObsWebSocket::SendRequest`.
+6. Clean-up rules (salience -10): `speech-not-a-command` removes unmatched phrases; `command-not-handled`
+   removes commands that no rule handled and prints a message.
+
+Matching is **exact on the whole normalized phrase** (no substring matching), so ordinary talk never
+triggers a command by accident. Every wording a user might say must be listed as its own phrase.
+
+## What CLIPS rules can use
+
+| Item | Meaning |
+|------|---------|
+| `(speech-heard "words")` | Asserted by OBS-Talk for every recognized phrase. |
+| `(speech-command (phrase "words") (command name))` | Phrase-to-command table (deftemplate `speech-command`). |
+| `(command name)` | Asserted by `speech-to-command`; the command rule must retract it. |
+| `(obs-recording on)` / `(obs-recording off)` | OBS recording state; no fact while disconnected. Kept by `ClipsEngine::SetStateFact`. |
+| `(obs-request "Type")` | Sends an obs-websocket v5 request; returns TRUE when sent, FALSE when not connected. |
+| `(obs-request "Type" "{json}")` | Same, with `requestData` as a JSON object string, e.g. `"{\"sceneName\":\"Game\"}"`. |
+| `(printout t "text" crlf)` | Shows as an `Output:` line in the CLIPS Rules window live view (and in the log). |
+
+Request names and their `requestData`:
+https://github.com/obsproject/obs-websocket/blob/master/docs/generated/protocol.md
+
+## Where things live
+
+| What | Where |
+|------|-------|
+| Default rules shipped with the app | `DefaultRuleConstructs()` in `OBS-Talk\ClipsEngine.cpp` |
+| Instructions comment at the top of a new rules file | `DefaultRulesText()` in `OBS-Talk\ClipsEngine.cpp` |
+| Default-rules version (auto-merge for existing users) | `kDefaultRulesVersion` in `OBS-Talk\ClipsEngine.cpp`; stored as `defaultRulesVersion` in `%APPDATA%\OBS-Talk\ClipsRules.json` |
+| `obs-request` CLIPS function, `ot_replace_fact` | `OBS-Talk\clips\obstalk_bridge.c` / `.h` |
+| `obs-request` handler (JSON parse, send) | `WM_CREATE` in `OBS-Talk\OBS-Talk.cpp` |
+| State facts from OBS (`obs-recording`) | `WM_APP_OBS_RECORDING` and `UpdateConnectionUi` in `OBS-Talk\OBS-Talk.cpp` |
+| OBS events received | `ObsWebSocket::HandleMessage` in `OBS-Talk\ObsWebSocket.cpp` (subscribed: `EventSubscriptionOutputs` only) |
+| The user's live rules file | `%APPDATA%\OBS-Talk\OBS-Talk Rules.clp` |
+
+## Checklist: add a speech command for an existing OBS request
+
+Usually only `DefaultRuleConstructs()` changes; no C++ logic is needed.
+
+1. **Pick names** (lowercase-with-hyphens, unique in the whole file):
+   - command symbol: verb-object, e.g. `pause-recording`, `switch-to-game-scene`;
+   - command rule: same as the command; guard rules add a suffix (`-already-on`, `-already-off`);
+   - phrase table: a **new** `deffacts` named `<area>-speech-commands` (e.g. `scene-speech-commands`).
+	 If that name already exists, use a new one (e.g. `recording-speech-commands-2`); see "Existing users".
+2. **Write the phrases**: lowercase, no punctuation, apostrophes allowed (`don't`). Cover the common
+   wordings, each as its own fact:
+   - `start X`, `start the X`, `start a X`, `begin X`, `turn on X`, `turn on the X`, `turn X on`
+   - `stop X`, `stop the X`, `end X`, `end the X`, `finish X`, `turn off X`, `turn off the X`, `turn X off`
+   - `toggle X`, `toggle the X`; optionally `... now`
+   - Numbers: dictation may write `scene 2` or `scene two`; list both.
+   - Avoid one-word phrases and phrases common in normal speech; one phrase must map to only one command.
+3. **Write the command rule(s)** using this pattern; add guard rules when a state fact makes the action
+   pointless (see `start-recording` / `start-recording-already-on`):
+
+   ```clips
+   ; Pauses the recording in OBS.
+   (defrule pause-recording "Pauses the recording in OBS."
+	  ?c <- (command pause-recording)
+	  =>
+	  (retract ?c)
+	  (if (obs-request "PauseRecord")
+		 then (printout t "Pausing the recording" crlf)
+		 else (printout t "Cannot pause recording: not connected to OBS" crlf)))
+   ```
+
+   - Always retract `?c` first, or `command-not-handled` also fires and the fact may loop.
+   - Guard on state with `(not (obs-recording on))` rather than `(obs-recording off)` when the action
+	 should still be tried while the state is unknown (no fact yet).
+   - Start each construct with a one-line `;` comment and give it a doc string.
+   - ASCII only; balance every parenthesis and quote.
+4. **Add it to `DefaultRuleConstructs()`** in its section (add a new `; ====` section header for a new area).
+   Every CLIPS line is a `L"...\n"` literal; escape `"` as `\"` and `\` as `\\`. A CLIPS string containing
+   `\"` therefore becomes `\\\"` in C++.
+5. **Bump `kDefaultRulesVersion`** by 1 so existing users get the new constructs at their next start.
+6. If you add new facts or CLIPS functions, document them in the instructions comment in
+   `DefaultRulesText()` and in the table above.
+7. **Build** (`run_build` on `OBS-Talk\OBS-Talk.vcxproj`) and **test the rules** (below).
+8. Follow the logging rules in `OBS-Talk\Logger.h` for any C++ you add.
+
+## Checklist: a command that needs something new in C++
+
+- **New OBS state** (e.g. streaming on/off, current scene): receive it in `ObsWebSocket::HandleMessage`
+  (add the event subscription bit in `ObsWebSocket.cpp` if needed), post it to the UI thread like
+  `WM_APP_OBS_RECORDING`, and call `ClipsEngine::SetStateFact(L"relation", L"(relation value)")`.
+  Pass `L""` to remove the fact (e.g. on disconnect, in `UpdateConnectionUi`). State facts survive
+  reloads and resets.
+- **New CLIPS function**: register it with `AddUDF` in `ot_create` in `obstalk_bridge.c` (every environment,
+  so validation of rules that call it passes) and route it to C++ through a callback like
+  `ot_set_request_handler`. Never call Windows headers from `obstalk_bridge.c`.
+- Everything in `ClipsEngine` runs on the UI thread; marshal from worker threads with `PostMessageW` and a
+  heap-allocated payload, like the existing `WM_APP_*` messages.
+
+## Existing users (merge behavior)
+
+- New installs get `DefaultRulesText()` (instructions + all default constructs) when the rules file is created.
+- Existing users get `DefaultRuleConstructs()` merged once at startup when `kDefaultRulesVersion` is higher
+  than the saved `defaultRulesVersion`, and also when they click **Merge Defaults** in the CLIPS Rules window.
+- The merge **skips any construct whose name already exists** in the user's file. Changing an existing
+  `deffacts` or `defrule` therefore does **not** reach existing users; add new constructs with new names.
+  If an existing default must change, tell the user they need **Restore Defaults** (replaces their file)
+  or a manual edit of their `OBS-Talk Rules.clp`.
+- If the user's rules file has errors at startup, the merge is postponed to the next start.
+
+## Testing
+
+**Quick check in the app**: open CLIPS Rules > CLIPS Console and type
+`(assert (speech-heard "turn off recording"))` then `(run)`. The live view shows the `Output:` lines.
+
+**Automated check (no app, no OBS)**: compile the CLIPS sources with a small harness in the session
+folder (never in the repo):
+
+1. Extract the rules: a Python script that reads `OBS-Talk\ClipsEngine.cpp`, takes the bodies of
+   `DefaultRulesText()` and `DefaultRuleConstructs()`, joins every `L"..."` literal
+   (`re.findall(r'L"((?:[^"\\]|\\.)*)"', body)`), decodes escapes (`.encode().decode("unicode_escape")`)
+   and writes `rules.clp`.
+2. `test.c`: `#include "obstalk_bridge.h"`; set `ot_set_request_handler` to a function that records the
+   request type; `ot_create`, `ot_load` (fail on 0), `ot_reset`; for each phrase `ot_assert`
+   `(speech-heard "...")`, `ot_run(env, -1)` and compare the recorded request with the expected one.
+   Use `ot_replace_fact(env, "obs-recording", "(obs-recording on)")` to test the guards, and check with
+   `ot_eval_int` that no `speech-heard` or `command` facts are left.
+3. Build and run (VS 2026 Community path):
+
+   ```powershell
+   & $env:ComSpec /c 'call "C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat" >nul && cd /d <session-folder> && cl /nologo /w /O1 /I<repo>\OBS-Talk\clips test.c <repo>\OBS-Talk\clips\*.c /Fe:test.exe >build.txt 2>&1 && .\test.exe rules.clp'
+   ```
+
+Test every new phrase, each guard (state on, off and absent), the not-connected path, and an unrelated
+phrase that must do nothing.
+
+## Current speech commands
+
+| Command | Phrases | OBS request |
+|---------|---------|-------------|
+| `start-recording` | start recording, start the recording, start a recording, start recording now, begin recording, begin the recording, turn on recording, turn on the recording, turn recording on | `StartRecord` (says "OBS is already recording" when on) |
+| `stop-recording` | stop recording, stop the recording, stop recording now, end recording, end the recording, finish recording, turn off recording, turn off the recording, turn recording off | `StopRecord` (says "OBS is not recording" when off) |
+| `toggle-recording` | toggle recording, toggle the recording, toggle record | `ToggleRecord` |
+
+Keep this table up to date when you add or change commands.

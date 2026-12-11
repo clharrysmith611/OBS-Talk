@@ -1,6 +1,7 @@
 #pragma once
 
 #include <windows.h>
+#include <functional>
 #include <string>
 
 // CLIPS 6.4 rules engine for OBS-Talk, with a rules editor window and a CLIPS console.
@@ -13,10 +14,13 @@ namespace ClipsEngine
 	std::wstring DataFolder();
 	std::wstring RulesPath();
 	std::wstring ConfigPath();
-	// Text written to a new rules file (comments only; no rules yet).
+	// Text written to a new rules file: the instructions comment followed by DefaultRuleConstructs().
 	std::wstring DefaultRulesText();
+	// The default constructs only (speech commands, recording rules), for Merge Defaults.
+	std::wstring DefaultRuleConstructs();
 
-	// Loads the rules file, creating it when it does not exist. Call once at startup.
+	// Loads the rules file, creating it when it does not exist, and merges default constructs
+	// that are new since the last start (kDefaultRulesVersion). Call once at startup.
 	void Initialize();
 	// Destroys the engine. Call when the application closes.
 	void Shutdown();
@@ -42,6 +46,17 @@ namespace ClipsEngine
 	void Reset();
 	bool Assert(const std::wstring& fact);
 	long long Run(long long limit = -1);
+
+	// Keeps one application state fact, such as "(obs-recording on)", in working memory: retracts
+	// every fact whose relation is 'relation', asserts 'fact' (none when empty) and runs the rules.
+	// The fact is asserted again after every reload or reset.
+	void SetStateFact(const std::wstring& relation, const std::wstring& fact);
+	// A phrase from the speech recognizer: asserts (speech-heard "words") with the text in
+	// lowercase and without punctuation, then runs the rules.
+	void Heard(const std::wstring& text);
+	// Handler for the CLIPS function (obs-request "RequestType" ["{json requestData}"]).
+	// jsonData is "" when the rule gave none. Return false when the request was not sent.
+	void SetObsRequestHandler(std::function<bool(const std::string& requestType, const std::string& jsonData)> handler);
 
 	// Engine state, facts and recent engine messages, for the rules editor.
 	std::wstring LiveView();
