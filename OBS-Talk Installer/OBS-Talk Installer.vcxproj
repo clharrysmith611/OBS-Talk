@@ -120,6 +120,10 @@
 	<Image Include="..\OBS-Talk\OBS-Talk.ico" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <!-- Keep the copy committed to the repository (Installer\OBS-Talk-Installer.exe) up to date. -->
+  <Target Name="CopyInstallerToRepository" AfterTargets="Build" Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+	<Copy SourceFiles="$(TargetPath)" DestinationFolder="$(MSBuildProjectDirectory)\..\Installer" SkipUnchangedFiles="true" />
+  </Target>
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
 </Project>

@@ -41,6 +41,10 @@ the installer itself changes (its version is in `OBS-Talk Installer/InstallerVer
 
 It logs to `%TEMP%\OBS-Talk Installer.log`.
 
+A copy of the installer is committed at `Installer/OBS-Talk-Installer.exe`. Building the
+`OBS-Talk Installer` project in Release x64 refreshes that copy; commit it whenever the installer
+changes.
+
 ## Notes
 
 - Keep the repository public; the app downloads releases without signing in.

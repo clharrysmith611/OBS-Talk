@@ -26,3 +26,7 @@ Win32/
 *.res
 *.exe
 *.exe.sha256
+
+# The installer is kept in the repository (copied here by Release x64 builds).
+!/Installer/
+!/Installer/OBS-Talk-Installer.exe
