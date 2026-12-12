@@ -14,6 +14,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "third_party/nlohmann/json.hpp"
 
@@ -33,6 +34,14 @@ public:
 	std::function<void(bool active)> OnStreamStateChanged;
 	std::function<void(const std::string& requestType, const std::wstring& error)> OnRequestFailed;
 
+	struct SceneInfo
+	{
+		std::wstring name;
+		std::wstring uuid;  // empty with obs-websocket versions that do not report scene UUIDs
+	};
+	// The GetSceneList response, in the order OBS shows the scenes (top first).
+	std::function<void(const std::vector<SceneInfo>& scenes)> OnSceneList;
+
 	ObsWebSocket() = default;
 	~ObsWebSocket();
 
@@ -49,6 +58,7 @@ public:
 	bool ToggleRecord() { return SendRequest("ToggleRecord"); }
 	bool GetRecordStatus() { return SendRequest("GetRecordStatus"); }
 	bool GetStreamStatus() { return SendRequest("GetStreamStatus"); }
+	bool GetSceneList() { return SendRequest("GetSceneList"); }
 
 private:
 	void Run(std::wstring host, INTERNET_PORT port, std::string password);

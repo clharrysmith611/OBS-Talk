@@ -12,6 +12,7 @@
 #include <bcrypt.h>
 #include <wincrypt.h>
 
+#include <algorithm>
 #include <vector>
 
 #pragma comment(lib, "winhttp.lib")
@@ -410,6 +411,44 @@ void ObsWebSocket::HandleMessage(const json& msg, const std::string& password)
 			LOG_INFO(std::string("Stream status: ") + (active ? (reconnecting ? "reconnecting" : "streaming") : "stopped"));
 			if (OnStreamStateChanged)
 				OnStreamStateChanged(active);
+		}
+		else if (requestType == "GetSceneList")
+		{
+			// sceneIndex 0 is the bottom scene in OBS's Scenes list; sort so the top scene comes first.
+			std::vector<std::pair<long long, SceneInfo>> indexed;
+			const json scenes = data.value("scenes", json::array());
+			if (scenes.is_array())
+			{
+				for (const json& s : scenes)
+				{
+					if (!s.is_object() || !s.contains("sceneName") || !s["sceneName"].is_string())
+						continue;
+					SceneInfo info;
+					info.name = Utf8ToWide(s["sceneName"].get<std::string>());
+					if (s.contains("sceneUuid") && s["sceneUuid"].is_string())
+						info.uuid = Utf8ToWide(s["sceneUuid"].get<std::string>());
+					const long long index = s.contains("sceneIndex") && s["sceneIndex"].is_number_integer()
+						? s["sceneIndex"].get<long long>() : -1;
+					indexed.emplace_back(index, std::move(info));
+				}
+			}
+			else
+				LOG_WARN(L"GetSceneList response has no scenes array");
+			std::stable_sort(indexed.begin(), indexed.end(),
+				[](const auto& a, const auto& b) { return a.first > b.first; });
+			std::vector<SceneInfo> list;
+			list.reserve(indexed.size());
+			std::wstring names;
+			for (auto& entry : indexed)
+			{
+				names += (names.empty() ? L"\"" : L", \"") + entry.second.name + L"\"";
+				list.push_back(std::move(entry.second));
+			}
+			const json current = data.value("currentProgramSceneName", json());
+			LOG_INFO(L"Scene list: " + std::to_wstring(list.size()) + L" scene(s): " + names + L"; current program scene: " +
+					 (current.is_string() ? L"\"" + Utf8ToWide(current.get<std::string>()) + L"\"" : std::wstring(L"(none)")));
+			if (OnSceneList)
+				OnSceneList(list);
 		}
 		else
 			LOG_DEBUG("Request " + requestType + " (id " + d.value("requestId", std::string("?")) + ") succeeded");

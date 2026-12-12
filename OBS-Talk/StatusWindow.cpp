@@ -45,6 +45,8 @@ namespace
 		{ L"Speech", L"Command phrases", L"0" },
 		{ L"Speech", L"Last heard",      L"(nothing yet)" },
 		{ L"Speech", L"Last command",    L"(none)" },
+		{ L"Scenes", L"OBS scenes",      L"Not scanned" },
+		{ L"Scenes", L"Spoken names",    L"" },
 		{ L"CLIPS",  L"Engine",          L"" },
 		{ L"CLIPS",  L"Rules file",      L"" },
 		{ L"CLIPS",  L"Load error",      L"" },

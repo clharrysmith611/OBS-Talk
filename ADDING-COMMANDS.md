@@ -66,6 +66,7 @@ https://github.com/obsproject/obs-websocket/blob/master/docs/generated/protocol.
 | State facts from OBS (`obs-recording`, `obs-streaming`) | `WM_APP_OBS_RECORDING`, `WM_APP_OBS_STREAMING` and `UpdateConnectionUi` in `OBS-Talk\OBS-Talk.cpp` |
 | OBS events received | `ObsWebSocket::HandleMessage` in `OBS-Talk\ObsWebSocket.cpp` (subscribed: `EventSubscriptionOutputs` only) |
 | Status window (View > Show Status): rows, activity, CLIPS facts | `OBS-Talk\StatusWindow.h` / `.cpp` (`kDefaultRows`, `RefreshPolled()`) |
+| Spoken scene names (Scenes > Name Scenes window, `"scenes"` in `Settings.json`), scene list from OBS | `OBS-Talk\SceneNames.h` / `.cpp`: `SceneForSpokenName()`, `SpokenNames()`, `Scenes()`; `GetSceneList` parsed in `ObsWebSocket::HandleMessage` (`OnSceneList` -> `WM_APP_OBS_SCENES`) |
 | The user's live rules file | `%APPDATA%\OBS-Talk\OBS-Talk Rules.clp` |
 
 ## Checklist: add a speech command for an existing OBS request
@@ -130,6 +131,10 @@ Usually only `DefaultRuleConstructs()` changes; no C++ logic is needed.
   heap-allocated payload, like the existing `WM_APP_*` messages.
 - **Status**: show the new state, setting or result in the Status window (next section), e.g. a new OBS state
   gets an `OBS` row updated where the state fact is set.
+- **Commands that name a scene**: the user gives each OBS scene one or more spoken names in Scenes > Name Scenes
+  (a scene without any uses its OBS name). Resolve what was said with `SceneNames::SceneForSpokenName(text)`, which
+  returns the OBS scene name (case and extra spaces ignored) or `""`; add the phrases for the grammar from
+  `SceneNames::SpokenNames()` of each scene in `SceneNames::Scenes()` (the last scan of OBS, refreshed on connect).
 
 ## Status window (View > Show Status)
 
@@ -138,8 +143,8 @@ detailed status of OBS-Talk and OBS. The menu item is a check box; closing the w
 (`StatusWindow::SetOnClosed` -> `SetShowStatusCheck` in `OBS-Talk.cpp`). It shows:
 
 - **Status** rows grouped by area: `OBS` (connection, status text, recording, streaming, last request, last error),
-  `Speech` (recognizer, microphone, command phrases, last heard, last command), `CLIPS` (engine, rules file,
-  load error, last input, last output, last run).
+  `Speech` (recognizer, microphone, command phrases, last heard, last command), `Scenes` (OBS scenes found, spoken
+  names), `CLIPS` (engine, rules file, load error, last input, last output, last run).
 - **Activity**: a time-stamped list (newest 500) of text heard, CLIPS input (`CLIPS in`: asserts, state facts,
   console commands), CLIPS output (`CLIPS out`: `obs-request` calls; `CLIPS`: printout `Output:` lines, errors and
   engine messages from `AddLog`) and OBS events.

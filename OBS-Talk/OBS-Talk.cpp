@@ -11,6 +11,7 @@
 #include "ClipsEngine.h"
 #include "ObsConnection.h"
 #include "AudioSettings.h"
+#include "SceneNames.h"
 #include "SpeechRecognizer.h"
 #include "StatusWindow.h"
 #include "Updater.h"
@@ -32,6 +33,7 @@
 #define WM_APP_SPEECH_RECOGNIZED    (WM_APP + 4)    // posted by the SpeechRecognizer thread
 #define WM_APP_OBS_STREAMING        (WM_APP + 5)    // wParam = streaming active (0/1); no lParam payload
 #define WM_APP_SPEECH_STATUS        (WM_APP + 6)    // posted by the SpeechRecognizer thread
+#define WM_APP_OBS_SCENES           (WM_APP + 7)    // lParam is a heap-allocated std::vector<ObsWebSocket::SceneInfo>
 
 constexpr UINT_PTR ObsStatusTimer = 1;
 
@@ -110,8 +112,9 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
     while (GetMessage(&msg, nullptr, 0, 0))
     {
         HWND micWnd = AudioSettings::Window();
+        HWND scenesWnd = SceneNames::Window();
         if (!TranslateAccelerator(msg.hwnd, hAccelTable, &msg) && !IsDialogMessage(g_hWnd, &msg) &&
-            !(micWnd && IsDialogMessage(micWnd, &msg)))
+            !(micWnd && IsDialogMessage(micWnd, &msg)) && !(scenesWnd && IsDialogMessage(scenesWnd, &msg)))
         {
             TranslateMessage(&msg);
             DispatchMessage(&msg);
@@ -244,6 +247,18 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
             if (!PostMessageW(hWnd, WM_APP_OBS_REQUEST_FAILED, 0, (LPARAM)payload))
                 delete payload;
         };
+        g_obs.OnSceneList = [hWnd](const std::vector<ObsWebSocket::SceneInfo>& scenes)
+        {
+            if (g_closing) return;
+            auto payload = new std::vector<ObsWebSocket::SceneInfo>(scenes);
+            if (!PostMessageW(hWnd, WM_APP_OBS_SCENES, 0, (LPARAM)payload))
+            {
+                LOG_WARN(L"Posting the scene list to the main window failed: " + Logger::Win32Error(GetLastError()));
+                delete payload;
+            }
+        };
+        SceneNames::SetSceneListRequester([] { return g_obs.GetSceneList(); });
+        StatusWindow::SetValue(L"Scenes", L"Spoken names", SceneNames::Summary());
         ObsConnection::Initialize(hWnd, g_hStatus, g_obs);
         Updater::Initialize(hWnd, [] { ObsConnection::StartObsIfNotRunning(); });
 
@@ -307,6 +322,13 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
             StatusWindow::SetValue(L"OBS", L"Connection", text->empty() ? std::wstring(stateName) : std::wstring(stateName) + L": " + *text);
             StatusWindow::AddEvent(L"OBS", std::wstring(L"Connection: ") + stateName + (text->empty() ? L"" : L": " + *text));
             UpdateConnectionUi(hWnd);
+            SceneNames::OnConnectionChanged(state == ObsWebSocket::ConnectionState::Connected);
+        }
+        break;
+    case WM_APP_OBS_SCENES:
+        {
+            std::unique_ptr<std::vector<ObsWebSocket::SceneInfo>> scenes(reinterpret_cast<std::vector<ObsWebSocket::SceneInfo>*>(lParam));
+            SceneNames::OnSceneList(*scenes);
         }
         break;
     case WM_APP_OBS_RECORDING:
@@ -344,6 +366,11 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
             std::unique_ptr<std::wstring> text(reinterpret_cast<std::wstring*>(lParam));
             StatusWindow::SetValue(L"OBS", L"Last error", *text, true);
             StatusWindow::AddEvent(L"OBS", *text);
+            if (text->rfind(L"GetSceneList ", 0) == 0)
+            {
+                SceneNames::OnSceneListFailed(text->substr(wcslen(L"GetSceneList failed: ")));
+                break;
+            }
             // OBS accepts connections before it finishes starting; ask again until it is ready.
             if ((text->rfind(L"GetRecordStatus ", 0) == 0 || text->rfind(L"GetStreamStatus ", 0) == 0) &&
                 text->find(L"(code 207)") != std::wstring::npos)
@@ -381,6 +408,10 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
             case IDM_MICROPHONE:
                 LOG_INFO(L"User opened File > Microphone");
                 AudioSettings::OpenWindow(hWnd);
+                break;
+            case IDM_NAME_SCENES:
+                LOG_INFO(L"User opened Scenes > Name Scenes");
+                SceneNames::OpenWindow(hWnd);
                 break;
             case IDC_RECORD_BUTTON:
                 LOG_INFO(L"User clicked the recording button");
@@ -424,10 +455,10 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
                 break;
             case IDM_EXIT:
                 LOG_INFO(L"User chose File > Exit");
-                if (ClipsEngine::ConfirmClose())
+                if (ClipsEngine::ConfirmClose() && SceneNames::ConfirmClose())
                     DestroyWindow(hWnd);
                 else
-                    LOG_INFO(L"Exit cancelled by the user (unsaved CLIPS rules)");
+                    LOG_INFO(L"Exit cancelled by the user (unsaved changes)");
                 break;
             default:
                 return DefWindowProc(hWnd, message, wParam, lParam);
@@ -444,10 +475,10 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
         break;
     case WM_CLOSE:
         LOG_INFO(L"Main window close requested");
-        if (ClipsEngine::ConfirmClose())
+        if (ClipsEngine::ConfirmClose() && SceneNames::ConfirmClose())
             DestroyWindow(hWnd);
         else
-            LOG_INFO(L"Close cancelled by the user (unsaved CLIPS rules)");
+            LOG_INFO(L"Close cancelled by the user (unsaved changes)");
         break;
     case WM_DESTROY:
         LOG_INFO(L"Main window closing; shutting down all subsystems");
@@ -457,6 +488,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
         Updater::Shutdown();
         ObsConnection::Shutdown();
         AudioSettings::Shutdown();
+        SceneNames::Shutdown();
         g_obs.Disconnect();
         ClipsEngine::Shutdown();
         if (g_hFont)
