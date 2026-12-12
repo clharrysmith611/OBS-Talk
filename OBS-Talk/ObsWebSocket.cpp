@@ -32,6 +32,8 @@ namespace
 	constexpr int OpRequestResponse = 7;
 
 	constexpr int RpcVersion = 1;
+	constexpr int EventSubscriptionConfig = 1 << 1;   // CurrentSceneCollectionChanged, ...
+	constexpr int EventSubscriptionScenes = 1 << 2;   // CurrentProgramSceneChanged, SceneCreated, SceneRemoved, ...
 	constexpr int EventSubscriptionOutputs = 1 << 6;  // RecordStateChanged, StreamStateChanged, ...
 
 	constexpr USHORT CloseCodeAuthenticationFailed = 4009;
@@ -146,7 +148,7 @@ void ObsWebSocket::Disconnect()
 		ReportState(ConnectionState::Disconnected, L"Disconnected");
 }
 
-bool ObsWebSocket::SendRequest(const std::string& requestType, const json& requestData)
+bool ObsWebSocket::SendRequest(const std::string& requestType, const json& requestData, std::string* sentRequestId)
 {
 	if (!m_identified)
 	{
@@ -165,7 +167,11 @@ bool ObsWebSocket::SendRequest(const std::string& requestType, const json& reque
 	LOG_DEBUG("Sending request " + requestType + " (id " + requestId + ")" +
 			  (requestData.is_null() ? std::string() : " data " + requestData.dump()));
 	if (SendJson({ { "op", OpRequest }, { "d", d } }))
+	{
+		if (sentRequestId)
+			*sentRequestId = requestId;
 		return true;
+	}
 	LOG_ERROR("Sending request " + requestType + " failed");
 	return false;
 }
@@ -336,7 +342,7 @@ void ObsWebSocket::HandleMessage(const json& msg, const std::string& password)
 			LOG_WARN(L"OBS requires a password but none is set");
 		json identify = {
 			{ "rpcVersion", RpcVersion },
-			{ "eventSubscriptions", EventSubscriptionOutputs },
+			{ "eventSubscriptions", EventSubscriptionConfig | EventSubscriptionScenes | EventSubscriptionOutputs },
 		};
 		if (d.contains("authentication"))
 		{
@@ -376,6 +382,22 @@ void ObsWebSocket::HandleMessage(const json& msg, const std::string& password)
 			LOG_INFO("Streaming state changed: " + data.value("outputState", std::string("?")));
 			if (OnStreamStateChanged)
 				OnStreamStateChanged(data.value("outputActive", false));
+		}
+		else if (eventType == "CurrentProgramSceneChanged")
+		{
+			const json data = d.value("eventData", json::object());
+			const std::string scene = data.value("sceneName", std::string());
+			LOG_INFO("Current program scene changed to \"" + scene + "\"");
+			if (OnCurrentSceneChanged)
+				OnCurrentSceneChanged(Utf8ToWide(scene));
+		}
+		else if (eventType == "SceneCreated" || eventType == "SceneRemoved" || eventType == "SceneNameChanged" ||
+				 eventType == "SceneListChanged" || eventType == "CurrentSceneCollectionChanged")
+		{
+			// The scenes changed, so the spoken scene names must be matched again.
+			LOG_INFO("OBS event " + eventType + "; asking for the scene list again");
+			if (!GetSceneList())
+				LOG_WARN(L"Could not ask OBS for the scene list after a scene change");
 		}
 		else
 			LOG_DEBUG("OBS event " + eventType);
@@ -449,9 +471,13 @@ void ObsWebSocket::HandleMessage(const json& msg, const std::string& password)
 					 (current.is_string() ? L"\"" + Utf8ToWide(current.get<std::string>()) + L"\"" : std::wstring(L"(none)")));
 			if (OnSceneList)
 				OnSceneList(list);
+			if (current.is_string() && OnCurrentSceneChanged)
+				OnCurrentSceneChanged(Utf8ToWide(current.get<std::string>()));
 		}
 		else
 			LOG_DEBUG("Request " + requestType + " (id " + d.value("requestId", std::string("?")) + ") succeeded");
+		if (OnRequestCompleted && d.contains("requestId") && d["requestId"].is_string())
+			OnRequestCompleted(d["requestId"].get<std::string>(), status.value("result", false));
 		// Record and stream state changes arrive through the RecordStateChanged and StreamStateChanged events.
 		break;
 	}

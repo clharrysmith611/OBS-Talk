@@ -264,6 +264,74 @@ namespace
 		StatusWindow::SetValue(L"Scenes", L"Spoken names", Summary());
 	}
 
+	// 0 to 99 in words: 2 -> "two", 21 -> "twenty one".
+	std::wstring NumberWords(int n)
+	{
+		static const wchar_t* const ones[] = { L"zero", L"one", L"two", L"three", L"four", L"five", L"six", L"seven",
+			L"eight", L"nine", L"ten", L"eleven", L"twelve", L"thirteen", L"fourteen", L"fifteen", L"sixteen",
+			L"seventeen", L"eighteen", L"nineteen" };
+		static const wchar_t* const tens[] = { L"", L"", L"twenty", L"thirty", L"forty", L"fifty", L"sixty",
+			L"seventy", L"eighty", L"ninety" };
+		if (n < 20) return ones[n];
+		return std::wstring(tens[n / 10]) + (n % 10 ? std::wstring(L" ") + ones[n % 10] : std::wstring());
+	}
+
+	// "scene 2" -> "scene two": a normalized phrase with its numbers from 0 to 99 in words, as the recognizer
+	// writes them.
+	std::wstring WithNumberWords(const std::wstring& phrase)
+	{
+		std::wstring out;
+		size_t start = 0;
+		while (start < phrase.size())
+		{
+			size_t end = phrase.find(L' ', start);
+			if (end == std::wstring::npos) end = phrase.size();
+			std::wstring word = phrase.substr(start, end - start);
+			if (!word.empty() && word.size() <= 2 && std::all_of(word.begin(), word.end(), [](wchar_t c) { return c >= L'0' && c <= L'9'; }))
+				word = NumberWords(std::stoi(word));
+			out += (out.empty() ? L"" : L" ") + word;
+			start = end + 1;
+		}
+		return out;
+	}
+
+	// Gives the CLIPS rules one (obs-scene "OBS scene name" "spoken name") fact per spoken name of each scene in OBS,
+	// so the scene-switch rules can switch scenes by name. Spoken names are normalized like heard speech, and a name
+	// with numbers is also given with the numbers in words. A name used by two scenes belongs to the first one.
+	void PublishSceneFacts()
+	{
+		if (!g_scanned) return;
+		std::vector<std::wstring> facts;
+		std::map<std::wstring, std::wstring> owners;  // spoken name -> OBS scene name
+		for (const Scene& s : g_scenes)
+			for (const std::wstring& name : SpokenNamesFor(s))
+			{
+				const std::wstring spoken = ClipsEngine::NormalizePhrase(name);
+				if (spoken.empty())
+				{
+					LOG_WARN(L"The spoken name \"" + name + L"\" of scene \"" + s.name + L"\" has no letters or digits; it cannot be said");
+					continue;
+				}
+				for (const std::wstring& variant : { spoken, WithNumberWords(spoken) })
+				{
+					const auto [it, added] = owners.emplace(variant, s.name);
+					if (!added)
+					{
+						if (it->second != s.name)
+							LOG_WARN(L"The spoken name \"" + variant + L"\" of scene \"" + s.name + L"\" is also a name of scene \"" +
+									 it->second + L"\"; saying it switches to \"" + it->second + L"\"");
+						continue;
+					}
+					facts.push_back(L"(obs-scene " + ClipsEngine::StringLiteral(s.name) + L" " + ClipsEngine::StringLiteral(variant) + L")");
+				}
+			}
+		LOG_INFO(L"Giving the rules " + std::to_wstring(facts.size()) + L" spoken name(s) for " + std::to_wstring(g_scenes.size()) +
+				 L" scene(s) to switch scenes by name");
+		StatusWindow::SetValue(L"Scenes", L"Switch by name", std::to_wstring(facts.size()) + L" spoken name(s) for " +
+							   std::to_wstring(g_scenes.size()) + L" scene(s)", true);
+		ClipsEngine::SetStateFacts(L"obs-scene", facts);
+	}
+
 	HFONT UiFont()
 	{
 		if (!g_font)
@@ -559,6 +627,7 @@ namespace
 			g_rows[i].initialText = EditText(g_rows[i].edit);
 		PublishSummary();
 		StatusWindow::AddEvent(L"Scenes", L"Spoken scene names saved: " + Summary());
+		PublishSceneFacts();
 		return true;
 	}
 
@@ -871,6 +940,7 @@ void OnSceneList(const std::vector<Scene>& scenes)
 	g_retries = 0;
 	StatusWindow::SetValue(L"Scenes", L"OBS scenes", std::to_wstring(scenes.size()) + L" found", true);
 	StatusWindow::AddEvent(L"Scenes", L"Found " + std::to_wstring(scenes.size()) + L" scene(s) in OBS");
+	PublishSceneFacts();
 	if (g_wnd)
 	{
 		LOG_DEBUG(L"Showing " + std::to_wstring(scenes.size()) + L" scene(s) in the Name Scenes window");

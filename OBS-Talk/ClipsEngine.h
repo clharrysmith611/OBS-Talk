@@ -17,7 +17,7 @@ namespace ClipsEngine
 	std::wstring ConfigPath();
 	// Text written to a new rules file: the instructions comment followed by DefaultRuleConstructs().
 	std::wstring DefaultRulesText();
-	// The default constructs only (speech commands, recording and streaming rules), for Merge Defaults.
+	// The default constructs only (speech commands, recording, streaming and scene rules), for Merge Defaults.
 	std::wstring DefaultRuleConstructs();
 
 	// Loads the rules file, creating it when it does not exist. When DefaultRuleConstructs() differs
@@ -53,6 +53,13 @@ namespace ClipsEngine
 	// every fact whose relation is 'relation', asserts 'fact' (none when empty) and runs the rules.
 	// The fact is asserted again after every reload or reset.
 	void SetStateFact(const std::wstring& relation, const std::wstring& fact);
+	// Like SetStateFact, for a relation with any number of facts, such as one (obs-scene ...) fact per scene name.
+	void SetStateFacts(const std::wstring& relation, const std::vector<std::wstring>& facts);
+	// "Turn off  Recording." -> "turn off recording": the form Heard gives the rules (lowercase letters, digits and
+	// apostrophes separated by single spaces).
+	std::wstring NormalizePhrase(const std::wstring& text);
+	// text as a CLIPS string literal, in double quotes with \ and " escaped.
+	std::wstring StringLiteral(const std::wstring& text);
 	// A phrase from the speech recognizer. Phrases that do not start with the wake word (WakeWord.h, e.g.
 	// "OBS start recording") are ignored; otherwise asserts (speech-heard "words") with the wake word removed,
 	// the text in lowercase and without punctuation, then runs the rules.
@@ -60,8 +67,9 @@ namespace ClipsEngine
 	// Handler for the CLIPS function (obs-request "RequestType" ["{json requestData}"]).
 	// jsonData is "" when the rule gave none. Return false when the request was not sent.
 	void SetObsRequestHandler(std::function<bool(const std::string& requestType, const std::string& jsonData)> handler);
-	// Called now and whenever they change with the phrases of every (speech-command (phrase ...)) fact in
-	// working memory, normalized like Heard, so the speech recognizer can listen for them as commands.
+	// Called now and whenever they change with the phrases of every (speech-command (phrase ...)) and
+	// (scene-switch-phrase (phrase ...)) fact in working memory, normalized like Heard, so the speech recognizer
+	// can listen for them as commands.
 	void SetCommandPhrasesHandler(std::function<void(const std::vector<std::wstring>& phrases)> handler);
 
 	// Engine state, facts and recent engine messages, for the rules editor.

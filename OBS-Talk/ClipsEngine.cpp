@@ -38,7 +38,7 @@ namespace
 	std::string  g_errText;                             // text the live engine wrote to its error/warning routers
 	std::string  g_outText;                             // partial line printed to t by the live engine's rules
 	std::deque<LogLine> g_log;                          // recent engine messages for the live view
-	std::map<std::wstring, std::wstring> g_stateFacts;  // relation -> fact kept by SetStateFact
+	std::map<std::wstring, std::vector<std::wstring>> g_stateFacts;  // relation -> facts kept by SetStateFacts
 	std::function<bool(const std::string&, const std::string&)> g_obsRequest;
 	std::function<void(const std::vector<std::wstring>&)> g_onCommandPhrases;
 	std::vector<std::wstring> g_commandPhrases;         // last phrases sent to g_onCommandPhrases
@@ -184,13 +184,26 @@ namespace
 		return sent ? 1 : 0;
 	}
 
-	// Asserts the facts kept by SetStateFact again (after a reset cleared working memory).
+	// Retracts every fact of the relation and asserts 'facts'; false when an assert failed.
+	bool ApplyStateFact(const std::wstring& relation, const std::vector<std::wstring>& facts)
+	{
+		bool ok = ot_replace_fact(g_env, ToUtf8(relation).c_str(), facts.empty() ? "" : ToUtf8(facts[0]).c_str()) != 0;
+		for (size_t i = 1; i < facts.size(); ++i)
+			if (!ot_assert(g_env, ToUtf8(facts[i]).c_str()))
+			{
+				LOG_WARN(L"Could not assert the state fact " + facts[i]);
+				ok = false;
+			}
+		return ok;
+	}
+
+	// Asserts the facts kept by SetStateFacts again (after a reset cleared working memory).
 	void ApplyStateFacts()
 	{
 		if (!g_env) return;
-		for (const auto& [relation, fact] : g_stateFacts)
-			if (!ot_replace_fact(g_env, ToUtf8(relation).c_str(), ToUtf8(fact).c_str()))
-				LOG_WARN(L"Could not assert the state fact " + fact);
+		for (const auto& [relation, facts] : g_stateFacts)
+			if (!ApplyStateFact(relation, facts))
+				LOG_WARN(L"Could not assert all the state facts of " + relation);
 	}
 
 	// "Turn off  Recording." -> "turn off recording": lowercase letters, digits and apostrophes
@@ -223,12 +236,14 @@ namespace
 		if (!phrase.empty()) static_cast<std::set<std::wstring>*>(ctx)->insert(phrase);
 	}
 
-	// Sends the phrases of the (speech-command (phrase ...)) facts to the speech recognizer when they changed.
+	// Sends the phrases of the (speech-command (phrase ...)) and (scene-switch-phrase (phrase ...)) facts to the
+	// speech recognizer when they changed.
 	void NotifyCommandPhrases()
 	{
 		if (!g_onCommandPhrases || !g_env) return;
 		std::set<std::wstring> found;
 		ot_fact_slot_strings(g_env, "speech-command", "phrase", AddCommandPhrase, &found);
+		ot_fact_slot_strings(g_env, "scene-switch-phrase", "phrase", AddCommandPhrase, &found);
 		std::vector<std::wstring> phrases(found.begin(), found.end());
 		StatusWindow::SetValue(L"Speech", L"Command phrases", std::to_wstring(phrases.size()));
 		if (phrases == g_commandPhrases) return;
@@ -417,7 +432,7 @@ std::wstring DefaultRulesText()
 		L"; Add deftemplate, deffacts, deffunction and defrule constructs below.\n"
 		L"; Text after a semicolon is a comment.\n"
 		L";\n"
-		L"; The default speech commands, recording and streaming rules are at the end of this file.\n"
+		L"; The default speech commands, recording, streaming and scene rules are at the end of this file.\n"
 		L"\n"
 		L"; ============================================================================\n"
 		L"; INSTRUCTIONS FOR AN AI ASSISTANT WRITING RULES FOR THIS FILE\n"
@@ -439,6 +454,13 @@ std::wstring DefaultRulesText()
 		L";                             Lowercase, no punctuation, single spaces.\n"
 		L";     (obs-recording on|off)  OBS recording state; absent while not connected.\n"
 		L";     (obs-streaming on|off)  OBS streaming state; absent while not connected.\n"
+		L";     (obs-current-scene \"Scene\")  the scene OBS is showing (program scene);\n"
+		L";                             absent while not connected.\n"
+		L";     (obs-scene \"Scene\" \"spoken name\")  one fact per spoken name of each\n"
+		L";                             scene in OBS (Scenes > Name Scenes; a scene\n"
+		L";                             without spoken names uses its OBS name),\n"
+		L";                             normalized like speech-heard.\n"
+		L"; - (assert (switch-scene \"Scene\")) switches OBS to that scene (SCENES below).\n"
 		L"; - (obs-request \"RequestType\") sends an obs-websocket v5 request to OBS,\n"
 		L";   such as \"StartRecord\". Pass requestData as a JSON string:\n"
 		L";   (obs-request \"SetCurrentProgramScene\" \"{\\\"sceneName\\\":\\\"Game\\\"}\")\n"
@@ -684,7 +706,78 @@ std::wstring DefaultRuleConstructs()
 		L"   (retract ?c)\n"
 		L"   (if (obs-request \"ToggleStream\")\n"
 		L"      then (printout t \"Toggling the stream\" crlf)\n"
-		L"      else (printout t \"Cannot toggle streaming: not connected to OBS\" crlf)))\n";
+		L"      else (printout t \"Cannot toggle streaming: not connected to OBS\" crlf)))\n"
+		L"\n"
+		L"; ============================================================================\n"
+		L"; SCENES\n"
+		L"; ============================================================================\n"
+		L"; OBS-Talk asserts (obs-scene \"OBS scene name\" \"spoken name\") for every\n"
+		L"; spoken name of every scene in OBS (Scenes > Name Scenes; a scene without\n"
+		L"; spoken names uses its OBS name) and (obs-current-scene \"OBS scene name\").\n"
+		L"; Each scene-switch-prefix followed by a spoken name, e.g. \"switch to game\",\n"
+		L"; becomes a scene-switch-phrase that the recognizer listens for. Saying it\n"
+		L"; asserts (switch-scene \"OBS scene name\"), which switches OBS to the scene.\n"
+		L"\n"
+		L"; A spoken phrase and the OBS scene it switches to.\n"
+		L"(deftemplate scene-switch-phrase \"A spoken phrase (lowercase, no punctuation) and the OBS scene it switches to.\"\n"
+		L"   (slot phrase (type STRING))\n"
+		L"   (slot scene (type STRING)))\n"
+		L"\n"
+		L"; Words said before a scene's spoken name to switch to that scene.\n"
+		L"(deffacts scene-switch-prefixes \"Words said before a spoken scene name to switch OBS to that scene (lowercase, no punctuation).\"\n"
+		L"   (scene-switch-prefix \"switch to\")\n"
+		L"   (scene-switch-prefix \"switch to the\")\n"
+		L"   (scene-switch-prefix \"switch to scene\")\n"
+		L"   (scene-switch-prefix \"switch scene to\")\n"
+		L"   (scene-switch-prefix \"change to\")\n"
+		L"   (scene-switch-prefix \"change to the\")\n"
+		L"   (scene-switch-prefix \"change scene to\")\n"
+		L"   (scene-switch-prefix \"go to\")\n"
+		L"   (scene-switch-prefix \"go to the\")\n"
+		L"   (scene-switch-prefix \"go to scene\")\n"
+		L"   (scene-switch-prefix \"cut to\")\n"
+		L"   (scene-switch-prefix \"cut to the\")\n"
+		L"   (scene-switch-prefix \"show\")\n"
+		L"   (scene-switch-prefix \"show scene\"))\n"
+		L"\n"
+		L"; Makes a phrase for every spoken scene name and prefix; it goes away with the scene name.\n"
+		L"(defrule make-scene-switch-phrases \"Makes a scene-switch-phrase for every spoken scene name and scene-switch-prefix.\"\n"
+		L"   (logical (obs-scene ?scene ?spoken)\n"
+		L"            (scene-switch-prefix ?prefix))\n"
+		L"   =>\n"
+		L"   (assert (scene-switch-phrase (phrase (str-cat ?prefix \" \" ?spoken)) (scene ?scene))))\n"
+		L"\n"
+		L"; Turns a heard scene phrase into (switch-scene \"OBS scene name\").\n"
+		L"(defrule speech-to-scene-switch \"Turns a heard scene-switch-phrase into (switch-scene <OBS scene name>).\"\n"
+		L"   (declare (salience 9))\n"
+		L"   ?h <- (speech-heard ?text)\n"
+		L"   (scene-switch-phrase (phrase ?text) (scene ?scene))\n"
+		L"   =>\n"
+		L"   (retract ?h)\n"
+		L"   (assert (switch-scene ?scene))\n"
+		L"   (printout t \"Speech command \\\"\" ?text \"\\\": switch to scene \" ?scene crlf))\n"
+		L"\n"
+		L"; Returns text as a JSON string: in double quotes, with backslashes and quotes escaped.\n"
+		L"(deffunction obs-json-string (?text) \"Returns ?text as a JSON string literal.\"\n"
+		L"   (str-cat \"\\\"\" (str-replace (str-replace ?text \"\\\\\" \"\\\\\\\\\") \"\\\"\" \"\\\\\\\"\") \"\\\"\"))\n"
+		L"\n"
+		L"; Switches OBS to a scene unless it is already showing it.\n"
+		L"(defrule switch-scene \"Switches the OBS program scene to the scene in (switch-scene <OBS scene name>).\"\n"
+		L"   ?s <- (switch-scene ?scene)\n"
+		L"   (not (obs-current-scene ?scene))\n"
+		L"   =>\n"
+		L"   (retract ?s)\n"
+		L"   (if (obs-request \"SetCurrentProgramScene\" (str-cat \"{\\\"sceneName\\\":\" (obs-json-string ?scene) \"}\"))\n"
+		L"      then (printout t \"Switching to scene \" ?scene crlf)\n"
+		L"      else (printout t \"Cannot switch to scene \" ?scene \": not connected to OBS\" crlf)))\n"
+		L"\n"
+		L"; Says so when asked to switch to the scene OBS is already showing.\n"
+		L"(defrule switch-scene-already-current \"Ignores switch-scene for the scene OBS is already showing.\"\n"
+		L"   ?s <- (switch-scene ?scene)\n"
+		L"   (obs-current-scene ?scene)\n"
+		L"   =>\n"
+		L"   (retract ?s)\n"
+		L"   (printout t \"OBS is already showing scene \" ?scene crlf))\n";
 }
 
 void Initialize()
@@ -778,7 +871,10 @@ bool Reload(std::wstring& error)
 	ApplyStateFacts();
 	g_loadError.clear();
 	AddLog(L"Rules loaded from " + path);
-	NotifyCommandPhrases();
+	// Rules that derive facts from deffacts and state facts (e.g. the scene-switch phrases) fire now, and the
+	// recognizer gets the command phrases (Run calls NotifyCommandPhrases).
+	Run();
+	FlushErrors();
 	return true;
 }
 
@@ -818,7 +914,8 @@ void Reset()
 		StatusWindow::AddEvent(L"CLIPS in", L"(reset)");
 		ot_reset(g_env);
 		ApplyStateFacts();
-		NotifyCommandPhrases();
+		Run();
+		FlushErrors();
 	}
 	else LOG_WARN(L"Reset ignored: the rules engine is not loaded");
 }
@@ -851,13 +948,32 @@ long long Run(long long limit)
 
 void SetStateFact(const std::wstring& relation, const std::wstring& fact)
 {
+	SetStateFacts(relation, fact.empty() ? std::vector<std::wstring>{} : std::vector<std::wstring>{ fact });
+}
+
+void SetStateFacts(const std::wstring& relation, const std::vector<std::wstring>& facts)
+{
 	auto it = g_stateFacts.find(relation);
-	if (fact.empty() ? it == g_stateFacts.end() : it != g_stateFacts.end() && it->second == fact)
+	if (facts.empty() ? it == g_stateFacts.end() : it != g_stateFacts.end() && it->second == facts)
 		return;
-	if (fact.empty()) g_stateFacts.erase(it);
-	else g_stateFacts[relation] = fact;
-	LOG_INFO(fact.empty() ? L"State fact removed: " + relation : L"State fact: " + fact);
-	const std::wstring input = fact.empty() ? L"state fact removed: " + relation : L"state fact " + fact;
+	if (facts.empty()) g_stateFacts.erase(it);
+	else g_stateFacts[relation] = facts;
+	std::wstring input;
+	if (facts.empty())
+		input = L"state fact removed: " + relation;
+	else if (facts.size() == 1)
+		input = L"state fact " + facts[0];
+	else
+		input = std::to_wstring(facts.size()) + L" state facts " + relation;
+	LOG_INFO(facts.empty() ? L"State fact removed: " + relation : facts.size() == 1 ? L"State fact: " + facts[0] :
+			 std::to_wstring(facts.size()) + L" state facts: " + relation);
+	if (facts.size() > 1)
+	{
+		std::wstring list;
+		for (const std::wstring& f : facts)
+			list += L"\n" + f;
+		LOG_DEBUG(L"State facts of " + relation + L":" + list);
+	}
 	StatusWindow::AddEvent(L"CLIPS in", input);
 	StatusWindow::SetValue(L"CLIPS", L"Last input", input, true);
 	if (!g_env)
@@ -865,10 +981,26 @@ void SetStateFact(const std::wstring& relation, const std::wstring& fact)
 		LOG_WARN(L"State fact not applied: the rules engine is not loaded");
 		return;
 	}
-	if (!ot_replace_fact(g_env, ToUtf8(relation).c_str(), ToUtf8(fact).c_str()))
-		LOG_WARN(L"Could not assert the state fact " + fact);
+	if (!ApplyStateFact(relation, facts))
+		LOG_WARN(L"Could not assert the state fact(s) of " + relation);
 	Run();
 	FlushErrors();
+}
+
+std::wstring NormalizePhrase(const std::wstring& text)
+{
+	return NormalizeSpeech(text);
+}
+
+std::wstring StringLiteral(const std::wstring& text)
+{
+	std::wstring o = L"\"";
+	for (wchar_t c : text)
+	{
+		if (c == L'\\' || c == L'"') o += L'\\';
+		o += c;
+	}
+	return o + L"\"";
 }
 
 void Heard(const std::wstring& text)

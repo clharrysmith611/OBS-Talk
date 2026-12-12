@@ -154,6 +154,7 @@
     <ClInclude Include="SpeechRecognizer.h" />
     <ClInclude Include="StatusWindow.h" />
     <ClInclude Include="targetver.h" />
+    <ClInclude Include="Toast.h" />
     <ClInclude Include="Updater.h" />
     <ClInclude Include="Version.h" />
     <ClInclude Include="WakeWord.h" />
@@ -176,6 +177,7 @@
     <ClCompile Include="SceneNames.cpp" />
     <ClCompile Include="SpeechRecognizer.cpp" />
     <ClCompile Include="StatusWindow.cpp" />
+    <ClCompile Include="Toast.cpp" />
     <ClCompile Include="Updater.cpp" />
   </ItemGroup>
   <ItemGroup>

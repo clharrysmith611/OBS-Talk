@@ -10,7 +10,8 @@ Status). Decide what a user or developer would want to watch while it runs and a
 ## How a speech command flows
 
 1. `SpeechRecognizer` (SAPI, background thread) recognizes a phrase and calls `OnRecognized`. It listens with one
-   grammar holding two rules: the wake word followed by any `speech-command` phrase in working memory (phrases
+   grammar holding two rules: the wake word followed by any `speech-command` or `scene-switch-phrase` phrase in
+   working memory (phrases
    sent by `ClipsEngine::SetCommandPhrasesHandler` whenever they change) and free speech (dictation words). So
    "OBS start recording" is heard exactly rather than as a near miss like "star reporting", and other speech still
    comes through. The log shows `Recognized command:` for command-rule results and `Recognized:` for free speech.
@@ -45,6 +46,11 @@ new mishearing there (normalized: lowercase, single spaces). `speech-command` ph
 | `(command name)` | Asserted by `speech-to-command`; the command rule must retract it. |
 | `(obs-recording on)` / `(obs-recording off)` | OBS recording state; no fact while disconnected. Kept by `ClipsEngine::SetStateFact`. |
 | `(obs-streaming on)` / `(obs-streaming off)` | OBS streaming state; no fact while disconnected. Kept by `ClipsEngine::SetStateFact`. |
+| `(obs-current-scene "Scene")` | The program scene OBS is showing; no fact while disconnected. Kept by `ClipsEngine::SetStateFact`. |
+| `(obs-scene "Scene" "spoken name")` | One fact per spoken name of each scene in OBS (Scenes > Name Scenes; a scene without spoken names uses its OBS name), normalized like `speech-heard`; a name with numbers is also given in words (`"scene 2"` and `"scene two"`). Kept by `ClipsEngine::SetStateFacts` from `SceneNames` (`PublishSceneFacts`) after every scan of OBS and every save. |
+| `(scene-switch-prefix "switch to")` | Words said before a spoken scene name to switch to it (deffacts `scene-switch-prefixes`). |
+| `(scene-switch-phrase (phrase "switch to game") (scene "Game"))` | Made by `make-scene-switch-phrases` (logical support) for every prefix and `obs-scene` name; the recognizer listens for these phrases too. |
+| `(switch-scene "Scene")` | Switches OBS to that scene (`SetCurrentProgramScene`); asserted by `speech-to-scene-switch` or by any rule / the console. |
 | `(obs-request "Type")` | Sends an obs-websocket v5 request; returns TRUE when sent, FALSE when not connected. |
 | `(obs-request "Type" "{json}")` | Same, with `requestData` as a JSON object string, e.g. `"{\"sceneName\":\"Game\"}"`. |
 | `(printout t "text" crlf)` | Shows as an `Output:` line in the CLIPS Rules window live view (and in the log). |
@@ -60,13 +66,14 @@ https://github.com/obsproject/obs-websocket/blob/master/docs/generated/protocol.
 | Instructions comment at the top of a new rules file | `DefaultRulesText()` in `OBS-Talk\ClipsEngine.cpp` |
 | Default-rules fingerprint (auto-merge for existing users) | `Fingerprint(DefaultRuleConstructs())` in `OBS-Talk\ClipsEngine.cpp`; stored as `defaultRulesHash` in `%APPDATA%\OBS-Talk\ClipsRules.json` |
 | `obs-request` CLIPS function, `ot_replace_fact`, `ot_fact_slot_strings` | `OBS-Talk\clips\obstalk_bridge.c` / `.h` |
-| Command phrases for the recognizer's grammar | `NotifyCommandPhrases()` in `OBS-Talk\ClipsEngine.cpp` -> `SpeechRecognizer::LoadCommandGrammar` |
+| Command phrases for the recognizer's grammar | `NotifyCommandPhrases()` in `OBS-Talk\ClipsEngine.cpp` (`speech-command` and `scene-switch-phrase` phrases) -> `SpeechRecognizer::LoadCommandGrammar` |
 | Wake word and its accepted variants | `WakeWord::Variants()` / `WakeWord::Strip()` in `OBS-Talk\WakeWord.h` |
 | `obs-request` handler (JSON parse, send) | `WM_CREATE` in `OBS-Talk\OBS-Talk.cpp` |
-| State facts from OBS (`obs-recording`, `obs-streaming`) | `WM_APP_OBS_RECORDING`, `WM_APP_OBS_STREAMING` and `UpdateConnectionUi` in `OBS-Talk\OBS-Talk.cpp` |
-| OBS events received | `ObsWebSocket::HandleMessage` in `OBS-Talk\ObsWebSocket.cpp` (subscribed: `EventSubscriptionOutputs` only) |
+| State facts from OBS (`obs-recording`, `obs-streaming`, `obs-current-scene`) | `WM_APP_OBS_RECORDING`, `WM_APP_OBS_STREAMING`, `WM_APP_OBS_CURRENT_SCENE` and `UpdateConnectionUi` in `OBS-Talk\OBS-Talk.cpp` |
+| OBS events received | `ObsWebSocket::HandleMessage` in `OBS-Talk\ObsWebSocket.cpp` (subscribed: `EventSubscriptionConfig`, `EventSubscriptionScenes`, `EventSubscriptionOutputs`; scene and scene collection changes ask for the scene list again) |
 | Status window (View > Show Status): rows, activity, CLIPS facts | `OBS-Talk\StatusWindow.h` / `.cpp` (`kDefaultRows`, `RefreshPolled()`) |
-| Spoken scene names (Scenes > Name Scenes window, `"scenes"` in `Settings.json`), scene list from OBS | `OBS-Talk\SceneNames.h` / `.cpp`: `SceneForSpokenName()`, `SpokenNames()`, `Scenes()`; `GetSceneList` parsed in `ObsWebSocket::HandleMessage` (`OnSceneList` -> `WM_APP_OBS_SCENES`) |
+| Toast after a successful command (View > Toast Successful Commands, `"toast"` in `Settings.json`) | `OBS-Talk\Toast.h` / `.cpp` (`Toast::CommandText()` maps a request type to the short text, e.g. `StartRecord` -> "Recording Started"); `g_pendingToasts` and `WM_APP_OBS_REQUEST_DONE` in `OBS-Talk\OBS-Talk.cpp` show it when OBS reports the `obs-request` succeeded |
+| Spoken scene names (Scenes > Name Scenes window, `"scenes"` in `Settings.json`), scene list from OBS | `OBS-Talk\SceneNames.h` / `.cpp`: `SceneForSpokenName()`, `SpokenNames()`, `Scenes()`, `PublishSceneFacts()` (the `obs-scene` facts); `GetSceneList` parsed in `ObsWebSocket::HandleMessage` (`OnSceneList` -> `WM_APP_OBS_SCENES`, `OnCurrentSceneChanged` -> `WM_APP_OBS_CURRENT_SCENE`) |
 | The user's live rules file | `%APPDATA%\OBS-Talk\OBS-Talk Rules.clp` |
 
 ## Checklist: add a speech command for an existing OBS request
@@ -116,14 +123,18 @@ Usually only `DefaultRuleConstructs()` changes; no C++ logic is needed.
 9. **Status window**: decide whether the command needs a status element (see
    [Status window](#status-window-view--show-status)). A command that only uses existing state facts and
    `obs-request` is already shown (text heard, CLIPS input/output, OBS requests); new state or C++ usually needs a row.
+10. **Toast text**: a new OBS request type gets a toast made from its name (`PauseRecord` -> "Pause Record");
+   add a short, friendlier text (two or three words) to `kKnown` in `Toast::CommandText()` (`OBS-Talk\Toast.cpp`).
 
 ## Checklist: a command that needs something new in C++
 
 - **New OBS state** (e.g. current scene): receive it in `ObsWebSocket::HandleMessage`
   (add the event subscription bit in `ObsWebSocket.cpp` if needed), post it to the UI thread like
   `WM_APP_OBS_RECORDING` / `WM_APP_OBS_STREAMING`, and call `ClipsEngine::SetStateFact(L"relation", L"(relation value)")`.
-  Pass `L""` to remove the fact (e.g. on disconnect, in `UpdateConnectionUi`). State facts survive
-  reloads and resets.
+  Pass `L""` to remove the fact (e.g. on disconnect, in `UpdateConnectionUi`). For a relation with many facts use
+  `ClipsEngine::SetStateFacts(L"relation", facts)`; build string slots with `ClipsEngine::StringLiteral(text)`.
+  State facts survive reloads and resets; the rules run after every reload and reset, so rules that derive facts
+  from them (like `make-scene-switch-phrases`) fire at once.
 - **New CLIPS function**: register it with `AddUDF` in `ot_create` in `obstalk_bridge.c` (every environment,
   so validation of rules that call it passes) and route it to C++ through a callback like
   `ot_set_request_handler`. Never call Windows headers from `obstalk_bridge.c`.
@@ -132,9 +143,11 @@ Usually only `DefaultRuleConstructs()` changes; no C++ logic is needed.
 - **Status**: show the new state, setting or result in the Status window (next section), e.g. a new OBS state
   gets an `OBS` row updated where the state fact is set.
 - **Commands that name a scene**: the user gives each OBS scene one or more spoken names in Scenes > Name Scenes
-  (a scene without any uses its OBS name). Resolve what was said with `SceneNames::SceneForSpokenName(text)`, which
-  returns the OBS scene name (case and extra spaces ignored) or `""`; add the phrases for the grammar from
-  `SceneNames::SpokenNames()` of each scene in `SceneNames::Scenes()` (the last scan of OBS, refreshed on connect).
+  (a scene without any uses its OBS name). The rules already get them as `(obs-scene "Scene" "spoken name")` facts,
+  so a scene command is usually CLIPS only: follow `make-scene-switch-phrases` (a template with a `phrase` slot made
+  with `logical` support from `obs-scene` facts) and `speech-to-scene-switch`. A new phrase template must also be
+  added to `NotifyCommandPhrases()` so the recognizer listens for it. In C++, resolve what was said with
+  `SceneNames::SceneForSpokenName(text)`, which returns the OBS scene name (case and extra spaces ignored) or `""`.
 
 ## Status window (View > Show Status)
 
@@ -143,8 +156,9 @@ detailed status of OBS-Talk and OBS. The menu item is a check box; closing the w
 (`StatusWindow::SetOnClosed` -> `SetShowStatusCheck` in `OBS-Talk.cpp`). It shows:
 
 - **Status** rows grouped by area: `OBS` (connection, status text, recording, streaming, last request, last error),
-  `Speech` (recognizer, microphone, command phrases, last heard, last command), `Scenes` (OBS scenes found, spoken
-  names), `CLIPS` (engine, rules file, load error, last input, last output, last run).
+  `Speech` (recognizer, microphone, command phrases, last heard, last command), `Scenes` (OBS scenes found, current
+  scene, spoken names, spoken names available to switch by name), `CLIPS` (engine, rules file, load error, last input,
+  last output, last run), `Toast` (command toasts on/off, last toast).
 - **Activity**: a time-stamped list (newest 500) of text heard, CLIPS input (`CLIPS in`: asserts, state facts,
   console commands), CLIPS output (`CLIPS out`: `obs-request` calls; `CLIPS`: printout `Output:` lines, errors and
   engine messages from `AddLog`) and OBS events.
@@ -214,5 +228,6 @@ Say the wake word first, e.g. "OBS start recording".
 | `start-streaming` | start streaming, start the stream, start a stream, start stream, start streaming now, begin streaming, begin the stream, turn on streaming, turn on the stream, turn streaming on, go live | `StartStream` (says "OBS is already streaming" when on) |
 | `stop-streaming` | stop streaming, stop the stream, stop stream, stop streaming now, end streaming, end the stream, end stream, finish streaming, turn off streaming, turn off the stream, turn streaming off | `StopStream` (says "OBS is not streaming" when off) |
 | `toggle-streaming` | toggle streaming, toggle the stream, toggle stream | `ToggleStream` |
+| `switch-scene` | any `scene-switch-prefix` followed by a spoken scene name: switch to, switch to the, switch to scene, switch scene to, change to, change to the, change scene to, go to, go to the, go to scene, cut to, cut to the, show, show scene; e.g. "switch to game" | `SetCurrentProgramScene` with `{"sceneName": ...}` (says "OBS is already showing scene ..." when it is the current scene) |
 
 Keep this table up to date when you add or change commands.

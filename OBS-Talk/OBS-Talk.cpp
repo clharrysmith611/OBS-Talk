@@ -14,10 +14,12 @@
 #include "SceneNames.h"
 #include "SpeechRecognizer.h"
 #include "StatusWindow.h"
+#include "Toast.h"
 #include "Updater.h"
 #include "Version.h"
 
 #include <commctrl.h>
+#include <map>
 #include <memory>
 #include <string>
 
@@ -34,6 +36,8 @@
 #define WM_APP_OBS_STREAMING        (WM_APP + 5)    // wParam = streaming active (0/1); no lParam payload
 #define WM_APP_SPEECH_STATUS        (WM_APP + 6)    // posted by the SpeechRecognizer thread
 #define WM_APP_OBS_SCENES           (WM_APP + 7)    // lParam is a heap-allocated std::vector<ObsWebSocket::SceneInfo>
+#define WM_APP_OBS_CURRENT_SCENE    (WM_APP + 8)    // lParam is a heap-allocated std::wstring (the program scene name)
+#define WM_APP_OBS_REQUEST_DONE     (WM_APP + 9)    // wParam = succeeded (0/1); lParam is a heap-allocated std::string (requestId)
 
 constexpr UINT_PTR ObsStatusTimer = 1;
 
@@ -47,6 +51,8 @@ HFONT g_hFont = nullptr;
 ObsWebSocket g_obs;
 SpeechRecognizer g_speech;
 std::atomic<bool> g_closing{ false };
+// Toast text for each obs-request sent by a CLIPS rule while toasts are on, by requestId; shown when OBS reports success.
+std::map<std::string, std::wstring> g_pendingToasts;
 
 // Forward declarations of functions included in this code module:
 ATOM                MyRegisterClass(HINSTANCE hInstance);
@@ -57,6 +63,7 @@ void                CreateControls(HWND);
 void                UpdateConnectionUi(HWND);
 void                CopyLogToClipboard(HWND);
 void                SetShowStatusCheck(HWND, bool);
+void                SetToastCheck(HWND, bool);
 
 static std::wstring Utf8ToWide(const std::string& s)
 {
@@ -257,6 +264,28 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
                 delete payload;
             }
         };
+        g_obs.OnCurrentSceneChanged = [hWnd](const std::wstring& sceneName)
+        {
+            if (g_closing) return;
+            auto payload = new std::wstring(sceneName);
+            if (!PostMessageW(hWnd, WM_APP_OBS_CURRENT_SCENE, 0, (LPARAM)payload))
+            {
+                LOG_WARN(L"Posting the current scene to the main window failed: " + Logger::Win32Error(GetLastError()));
+                delete payload;
+            }
+        };
+        g_obs.OnRequestCompleted = [hWnd](const std::string& requestId, bool succeeded)
+        {
+            if (g_closing) return;
+            auto payload = new std::string(requestId);
+            if (!PostMessageW(hWnd, WM_APP_OBS_REQUEST_DONE, succeeded ? 1 : 0, (LPARAM)payload))
+            {
+                LOG_WARN(L"Posting a request result to the main window failed: " + Logger::Win32Error(GetLastError()));
+                delete payload;
+            }
+        };
+        SetToastCheck(hWnd, Toast::IsEnabled());
+        StatusWindow::SetValue(L"Toast", L"Command toasts", Toast::IsEnabled() ? L"On" : L"Off");
         SceneNames::SetSceneListRequester([] { return g_obs.GetSceneList(); });
         StatusWindow::SetValue(L"Scenes", L"Spoken names", SceneNames::Summary());
         ObsConnection::Initialize(hWnd, g_hStatus, g_obs);
@@ -266,10 +295,17 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
         ClipsEngine::SetObsRequestHandler([](const std::string& requestType, const std::string& jsonData)
         {
             const std::wstring request = Utf8ToWide(requestType) + (jsonData.empty() ? L"" : L" " + Utf8ToWide(jsonData));
+            std::string requestId;
+            auto rememberToast = [&]
+            {
+                if (Toast::IsEnabled())
+                    g_pendingToasts[requestId] = Toast::CommandText(requestType, jsonData);
+            };
             if (jsonData.empty())
             {
-                const bool sent = g_obs.SendRequest(requestType);
+                const bool sent = g_obs.SendRequest(requestType, nullptr, &requestId);
                 StatusWindow::SetValue(L"OBS", L"Last request", request + (sent ? L" (sent)" : L" (not sent: not connected)"), true);
+                if (sent) rememberToast();
                 return sent;
             }
             nlohmann::json data = nlohmann::json::parse(jsonData, nullptr, false);
@@ -279,8 +315,9 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
                 StatusWindow::SetValue(L"OBS", L"Last request", request + L" (not sent: requestData is not a JSON object)", true);
                 return false;
             }
-            const bool sent = g_obs.SendRequest(requestType, data);
+            const bool sent = g_obs.SendRequest(requestType, data, &requestId);
             StatusWindow::SetValue(L"OBS", L"Last request", request + (sent ? L" (sent)" : L" (not sent: not connected)"), true);
+            if (sent) rememberToast();
             return sent;
         });
 
@@ -323,12 +360,40 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
             StatusWindow::AddEvent(L"OBS", std::wstring(L"Connection: ") + stateName + (text->empty() ? L"" : L": " + *text));
             UpdateConnectionUi(hWnd);
             SceneNames::OnConnectionChanged(state == ObsWebSocket::ConnectionState::Connected);
+            if (state != ObsWebSocket::ConnectionState::Connected)
+                g_pendingToasts.clear();
         }
         break;
     case WM_APP_OBS_SCENES:
         {
             std::unique_ptr<std::vector<ObsWebSocket::SceneInfo>> scenes(reinterpret_cast<std::vector<ObsWebSocket::SceneInfo>*>(lParam));
             SceneNames::OnSceneList(*scenes);
+        }
+        break;
+    case WM_APP_OBS_CURRENT_SCENE:
+        {
+            std::unique_ptr<std::wstring> scene(reinterpret_cast<std::wstring*>(lParam));
+            StatusWindow::SetValue(L"Scenes", L"Current scene", L"\"" + *scene + L"\"", true);
+            StatusWindow::AddEvent(L"OBS", L"Current scene: \"" + *scene + L"\"");
+            ClipsEngine::SetStateFact(L"obs-current-scene", L"(obs-current-scene " + ClipsEngine::StringLiteral(*scene) + L")");
+        }
+        break;
+    case WM_APP_OBS_REQUEST_DONE:
+        {
+            std::unique_ptr<std::string> requestId(reinterpret_cast<std::string*>(lParam));
+            auto it = g_pendingToasts.find(*requestId);
+            if (it == g_pendingToasts.end())
+                break;
+            const std::wstring text = it->second;
+            g_pendingToasts.erase(it);
+            if (!wParam)
+                LOG_DEBUG(L"No toast for \"" + text + L"\": OBS reported that the request failed");
+            else if (Toast::IsEnabled())
+            {
+                Toast::Show(text);
+                StatusWindow::SetValue(L"Toast", L"Last toast", L"\"" + text + L"\"", true);
+                StatusWindow::AddEvent(L"Toast", L"Showed \"" + text + L"\"");
+            }
         }
         break;
     case WM_APP_OBS_RECORDING:
@@ -437,6 +502,20 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
                 }
                 SetShowStatusCheck(hWnd, StatusWindow::IsOpen());
                 break;
+            case IDM_TOAST_COMMANDS:
+                {
+                    const bool enable = !Toast::IsEnabled();
+                    LOG_INFO(std::wstring(L"User ") + (enable ? L"checked" : L"unchecked") + L" View > Toast Successful Commands");
+                    const bool saved = Toast::SetEnabled(enable);
+                    SetToastCheck(hWnd, enable);
+                    StatusWindow::SetValue(L"Toast", L"Command toasts", enable ? L"On" : L"Off");
+                    if (!enable)
+                        g_pendingToasts.clear();
+                    if (!saved)
+                        MessageBoxW(hWnd, L"The setting could not be saved; it applies until OBS-Talk closes.",
+                            L"Toast Successful Commands", MB_OK | MB_ICONWARNING);
+                }
+                break;
             case IDC_CLIPS_BUTTON:
                 LOG_INFO(L"User opened the CLIPS Rules window");
                 ClipsEngine::OpenEditor(hWnd);
@@ -484,6 +563,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
         LOG_INFO(L"Main window closing; shutting down all subsystems");
         g_closing = true;
         StatusWindow::Shutdown();
+        Toast::Shutdown();
         g_speech.Stop();
         Updater::Shutdown();
         ObsConnection::Shutdown();
@@ -542,8 +622,10 @@ void UpdateConnectionUi(HWND hWnd)
         SetDlgItemTextW(hWnd, IDC_RECORD_STATUS, L"Not connected to OBS");
         ClipsEngine::SetStateFact(L"obs-recording", L"");
         ClipsEngine::SetStateFact(L"obs-streaming", L"");
+        ClipsEngine::SetStateFact(L"obs-current-scene", L"");
         StatusWindow::SetValue(L"OBS", L"Recording", L"Unknown (not connected)");
         StatusWindow::SetValue(L"OBS", L"Streaming", L"Unknown (not connected)");
+        StatusWindow::SetValue(L"Scenes", L"Current scene", L"Unknown (not connected)");
     }
 }
 
@@ -553,6 +635,13 @@ void SetShowStatusCheck(HWND hWnd, bool checked)
     HMENU menu = GetMenu(hWnd);
     if (!menu || CheckMenuItem(menu, IDM_SHOW_STATUS, MF_BYCOMMAND | (checked ? MF_CHECKED : MF_UNCHECKED)) == (DWORD)-1)
         LOG_WARN(L"Could not update the View > Show Status check mark");
+}
+
+void SetToastCheck(HWND hWnd, bool checked)
+{
+    HMENU menu = GetMenu(hWnd);
+    if (!menu || CheckMenuItem(menu, IDM_TOAST_COMMANDS, MF_BYCOMMAND | (checked ? MF_CHECKED : MF_UNCHECKED)) == (DWORD)-1)
+        LOG_WARN(L"Could not update the View > Toast Successful Commands check mark");
 }
 
 // Help > Copy Log to Clipboard: copies the newest 1 MB of the log so the user can paste it into an email.

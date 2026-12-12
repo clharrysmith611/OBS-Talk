@@ -33,6 +33,8 @@ public:
 	std::function<void(bool active, const std::wstring& outputState)> OnRecordStateChanged;
 	std::function<void(bool active)> OnStreamStateChanged;
 	std::function<void(const std::string& requestType, const std::wstring& error)> OnRequestFailed;
+	// Every request response from OBS, with the requestId given by SendRequest and whether OBS reports success.
+	std::function<void(const std::string& requestId, bool succeeded)> OnRequestCompleted;
 
 	struct SceneInfo
 	{
@@ -41,6 +43,8 @@ public:
 	};
 	// The GetSceneList response, in the order OBS shows the scenes (top first).
 	std::function<void(const std::vector<SceneInfo>& scenes)> OnSceneList;
+	// The program scene OBS is showing: from GetSceneList and the CurrentProgramSceneChanged event.
+	std::function<void(const std::wstring& sceneName)> OnCurrentSceneChanged;
 
 	ObsWebSocket() = default;
 	~ObsWebSocket();
@@ -52,8 +56,9 @@ public:
 	void Disconnect();
 	bool IsConnected() const { return m_identified; }
 
-	// Sends an obs-websocket request (op 6). Returns false if not connected.
-	bool SendRequest(const std::string& requestType, const nlohmann::json& requestData = nullptr);
+	// Sends an obs-websocket request (op 6). Returns false if not connected. 'sentRequestId' receives the
+	// requestId of a sent request (matched by OnRequestCompleted).
+	bool SendRequest(const std::string& requestType, const nlohmann::json& requestData = nullptr, std::string* sentRequestId = nullptr);
 
 	bool ToggleRecord() { return SendRequest("ToggleRecord"); }
 	bool GetRecordStatus() { return SendRequest("GetRecordStatus"); }
