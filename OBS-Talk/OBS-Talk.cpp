@@ -12,6 +12,7 @@
 #include "ObsConnection.h"
 #include "AudioSettings.h"
 #include "SpeechRecognizer.h"
+#include "StatusWindow.h"
 #include "Updater.h"
 #include "Version.h"
 
@@ -30,6 +31,7 @@
 #define WM_APP_OBS_REQUEST_FAILED   (WM_APP + 3)
 #define WM_APP_SPEECH_RECOGNIZED    (WM_APP + 4)    // posted by the SpeechRecognizer thread
 #define WM_APP_OBS_STREAMING        (WM_APP + 5)    // wParam = streaming active (0/1); no lParam payload
+#define WM_APP_SPEECH_STATUS        (WM_APP + 6)    // posted by the SpeechRecognizer thread
 
 constexpr UINT_PTR ObsStatusTimer = 1;
 
@@ -52,6 +54,16 @@ INT_PTR CALLBACK    About(HWND, UINT, WPARAM, LPARAM);
 void                CreateControls(HWND);
 void                UpdateConnectionUi(HWND);
 void                CopyLogToClipboard(HWND);
+void                SetShowStatusCheck(HWND, bool);
+
+static std::wstring Utf8ToWide(const std::string& s)
+{
+    if (s.empty()) return {};
+    const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0);
+    std::wstring w(n, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), w.data(), n);
+    return w;
+}
 
 int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
                      _In_opt_ HINSTANCE hPrevInstance,
@@ -202,6 +214,8 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
     case WM_CREATE:
         LOG_INFO(L"Main window created; starting the CLIPS engine and the OBS connection");
         CreateControls(hWnd);
+        // View > Show Status is unchecked whenever the Status window closes.
+        StatusWindow::SetOnClosed([hWnd] { SetShowStatusCheck(hWnd, false); });
         ClipsEngine::Initialize();
         g_obs.OnConnectionChanged = [hWnd](ObsWebSocket::ConnectionState state, const std::wstring& text)
         {
@@ -236,15 +250,23 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
         // CLIPS rules send OBS requests with (obs-request "Type" ["{json}"]).
         ClipsEngine::SetObsRequestHandler([](const std::string& requestType, const std::string& jsonData)
         {
+            const std::wstring request = Utf8ToWide(requestType) + (jsonData.empty() ? L"" : L" " + Utf8ToWide(jsonData));
             if (jsonData.empty())
-                return g_obs.SendRequest(requestType);
+            {
+                const bool sent = g_obs.SendRequest(requestType);
+                StatusWindow::SetValue(L"OBS", L"Last request", request + (sent ? L" (sent)" : L" (not sent: not connected)"), true);
+                return sent;
+            }
             nlohmann::json data = nlohmann::json::parse(jsonData, nullptr, false);
             if (!data.is_object())
             {
                 LOG_WARN("obs-request " + requestType + " not sent: requestData is not a JSON object: " + jsonData);
+                StatusWindow::SetValue(L"OBS", L"Last request", request + L" (not sent: requestData is not a JSON object)", true);
                 return false;
             }
-            return g_obs.SendRequest(requestType, data);
+            const bool sent = g_obs.SendRequest(requestType, data);
+            StatusWindow::SetValue(L"OBS", L"Last request", request + (sent ? L" (sent)" : L" (not sent: not connected)"), true);
+            return sent;
         });
 
         // Speech commands: each recognized phrase goes to the CLIPS rules (ClipsEngine::Heard).
@@ -255,8 +277,21 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
             if (!PostMessageW(hWnd, WM_APP_SPEECH_RECOGNIZED, 0, (LPARAM)payload))
                 delete payload;
         };
+        g_speech.OnStatusChanged = [hWnd](const std::wstring& status)
+        {
+            if (g_closing) return;
+            auto payload = new std::wstring(status);
+            if (!PostMessageW(hWnd, WM_APP_SPEECH_STATUS, 0, (LPARAM)payload))
+                delete payload;
+        };
         g_speech.SetInputDevice(AudioSettings::InputDeviceId());
-        AudioSettings::SetOnInputDeviceChanged([](const std::wstring& endpointId) { g_speech.SetInputDevice(endpointId); });
+        StatusWindow::SetValue(L"Speech", L"Microphone", AudioSettings::InputDeviceName());
+        AudioSettings::SetOnInputDeviceChanged([](const std::wstring& endpointId)
+        {
+            StatusWindow::SetValue(L"Speech", L"Microphone", AudioSettings::InputDeviceName());
+            StatusWindow::AddEvent(L"Speech", L"Microphone changed to " + AudioSettings::InputDeviceName());
+            g_speech.SetInputDevice(endpointId);
+        });
         // The speech-command phrases in the CLIPS rules become the recognizer's command grammar.
         ClipsEngine::SetCommandPhrasesHandler([](const std::vector<std::wstring>& phrases) { g_speech.SetCommandPhrases(phrases); });
         g_speech.Start();
@@ -264,7 +299,13 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
     case WM_APP_OBS_CONNECTION:
         {
             std::unique_ptr<std::wstring> text(reinterpret_cast<std::wstring*>(lParam));
-            ObsConnection::OnStateChanged(static_cast<ObsWebSocket::ConnectionState>(wParam), *text);
+            const auto state = static_cast<ObsWebSocket::ConnectionState>(wParam);
+            ObsConnection::OnStateChanged(state, *text);
+            const wchar_t* stateName = state == ObsWebSocket::ConnectionState::Connected ? L"Connected" :
+                state == ObsWebSocket::ConnectionState::Connecting ? L"Connecting" :
+                state == ObsWebSocket::ConnectionState::Error ? L"Error" : L"Disconnected";
+            StatusWindow::SetValue(L"OBS", L"Connection", text->empty() ? std::wstring(stateName) : std::wstring(stateName) + L": " + *text);
+            StatusWindow::AddEvent(L"OBS", std::wstring(L"Connection: ") + stateName + (text->empty() ? L"" : L": " + *text));
             UpdateConnectionUi(hWnd);
         }
         break;
@@ -273,21 +314,36 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
             std::unique_ptr<std::wstring> state(reinterpret_cast<std::wstring*>(lParam));
             SetDlgItemTextW(hWnd, IDC_RECORD_STATUS, state->c_str());
             SetDlgItemTextW(hWnd, IDC_RECORD_BUTTON, wParam ? L"Stop Recording" : L"Start Recording");
+            StatusWindow::SetValue(L"OBS", L"Recording", (wParam ? L"On: " : L"Off: ") + *state);
+            StatusWindow::AddEvent(L"OBS", L"Recording " + std::wstring(wParam ? L"on" : L"off") + L": " + *state);
             ClipsEngine::SetStateFact(L"obs-recording", wParam ? L"(obs-recording on)" : L"(obs-recording off)");
         }
         break;
     case WM_APP_OBS_STREAMING:
+        StatusWindow::SetValue(L"OBS", L"Streaming", wParam ? L"On" : L"Off");
+        StatusWindow::AddEvent(L"OBS", wParam ? L"Streaming on" : L"Streaming off");
         ClipsEngine::SetStateFact(L"obs-streaming", wParam ? L"(obs-streaming on)" : L"(obs-streaming off)");
         break;
     case WM_APP_SPEECH_RECOGNIZED:
         {
             std::unique_ptr<std::wstring> text(reinterpret_cast<std::wstring*>(lParam));
+            StatusWindow::SetValue(L"Speech", L"Last heard", L"\"" + *text + L"\"", true);
+            StatusWindow::AddEvent(L"Speech", L"Heard \"" + *text + L"\"");
             ClipsEngine::Heard(*text);
+        }
+        break;
+    case WM_APP_SPEECH_STATUS:
+        {
+            std::unique_ptr<std::wstring> status(reinterpret_cast<std::wstring*>(lParam));
+            StatusWindow::SetValue(L"Speech", L"Recognizer", *status);
+            StatusWindow::AddEvent(L"Speech", L"Recognizer: " + *status);
         }
         break;
     case WM_APP_OBS_REQUEST_FAILED:
         {
             std::unique_ptr<std::wstring> text(reinterpret_cast<std::wstring*>(lParam));
+            StatusWindow::SetValue(L"OBS", L"Last error", *text, true);
+            StatusWindow::AddEvent(L"OBS", *text);
             // OBS accepts connections before it finishes starting; ask again until it is ready.
             if ((text->rfind(L"GetRecordStatus ", 0) == 0 || text->rfind(L"GetStreamStatus ", 0) == 0) &&
                 text->find(L"(code 207)") != std::wstring::npos)
@@ -332,7 +388,23 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
                 {
                     LOG_WARN(L"Cannot toggle recording: not connected to OBS");
                     SetDlgItemTextW(hWnd, IDC_RECORD_STATUS, L"Not connected to OBS.");
+                    StatusWindow::SetValue(L"OBS", L"Last request", L"ToggleRecord from the recording button (not sent: not connected)", true);
                 }
+                else
+                    StatusWindow::SetValue(L"OBS", L"Last request", L"ToggleRecord from the recording button (sent)", true);
+                break;
+            case IDM_SHOW_STATUS:
+                if (StatusWindow::IsOpen())
+                {
+                    LOG_INFO(L"User unchecked View > Show Status");
+                    StatusWindow::Close();
+                }
+                else
+                {
+                    LOG_INFO(L"User checked View > Show Status");
+                    StatusWindow::Open(hWnd);
+                }
+                SetShowStatusCheck(hWnd, StatusWindow::IsOpen());
                 break;
             case IDC_CLIPS_BUTTON:
                 LOG_INFO(L"User opened the CLIPS Rules window");
@@ -380,6 +452,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
     case WM_DESTROY:
         LOG_INFO(L"Main window closing; shutting down all subsystems");
         g_closing = true;
+        StatusWindow::Shutdown();
         g_speech.Stop();
         Updater::Shutdown();
         ObsConnection::Shutdown();
@@ -437,7 +510,17 @@ void UpdateConnectionUi(HWND hWnd)
         SetDlgItemTextW(hWnd, IDC_RECORD_STATUS, L"Not connected to OBS");
         ClipsEngine::SetStateFact(L"obs-recording", L"");
         ClipsEngine::SetStateFact(L"obs-streaming", L"");
+        StatusWindow::SetValue(L"OBS", L"Recording", L"Unknown (not connected)");
+        StatusWindow::SetValue(L"OBS", L"Streaming", L"Unknown (not connected)");
     }
+}
+
+// Keeps the View > Show Status check mark in step with the Status window.
+void SetShowStatusCheck(HWND hWnd, bool checked)
+{
+    HMENU menu = GetMenu(hWnd);
+    if (!menu || CheckMenuItem(menu, IDM_SHOW_STATUS, MF_BYCOMMAND | (checked ? MF_CHECKED : MF_UNCHECKED)) == (DWORD)-1)
+        LOG_WARN(L"Could not update the View > Show Status check mark");
 }
 
 // Help > Copy Log to Clipboard: copies the newest 1 MB of the log so the user can paste it into an email.

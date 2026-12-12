@@ -509,6 +509,13 @@ std::wstring InputDeviceId()
 	return g_selected.id;
 }
 
+std::wstring InputDeviceName()
+{
+	EnsureLoaded();
+	if (g_selected.id.empty()) return L"Windows default recording device";
+	return g_selected.name.empty() ? g_selected.id : g_selected.name;
+}
+
 void SetOnInputDeviceChanged(std::function<void(const std::wstring& endpointId)> handler)
 {
 	g_onChanged = std::move(handler);

@@ -66,6 +66,10 @@ namespace ClipsEngine
 
 	// Engine state, facts and recent engine messages, for the rules editor.
 	std::wstring LiveView();
+	// One line about the engine, e.g. "CLIPS 6.4 running with 20 rule(s) and 75 fact(s).", for the Status window.
+	std::wstring EngineSummary();
+	// The facts in working memory, one per line ("" when there are none or the engine is not running).
+	std::wstring FactsText();
 
 	// Opens (or brings forward) the CLIPS rules editor window.
 	void OpenEditor(HWND owner);

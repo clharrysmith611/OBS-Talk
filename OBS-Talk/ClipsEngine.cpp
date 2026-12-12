@@ -5,6 +5,7 @@
 #include "framework.h"
 #include "ClipsEngine.h"
 #include "Logger.h"
+#include "StatusWindow.h"
 #include "WakeWord.h"
 
 #include <shlobj.h>
@@ -98,10 +99,11 @@ namespace
 		return s;
 	}
 
-	// Engine messages for the live view; each one is also written to the log file.
+	// Engine messages for the live view; each one is also written to the log file and the Status window activity.
 	void AddLog(const std::wstring& text, Logger::Level level = Logger::Level::Info)
 	{
 		Logger::Write(level, "ClipsEngine", text);
+		StatusWindow::AddEvent(L"CLIPS", text);
 		LogLine l;
 		GetLocalTime(&l.time);
 		l.text = text;
@@ -128,6 +130,7 @@ namespace
 			std::string line = g_outText.substr(0, nl);
 			g_outText.erase(0, nl + 1);
 			if (!line.empty() && line.back() == '\r') line.pop_back();
+			StatusWindow::SetValue(L"CLIPS", L"Last output", FromUtf8(line), true);
 			AddLog(L"Output: " + FromUtf8(line));
 		}
 	}
@@ -158,20 +161,27 @@ namespace
 		const std::string type = requestType ? requestType : "";
 		const std::string data = jsonData ? jsonData : "";
 		LOG_INFO("Rule requested OBS " + type + (data.empty() ? std::string() : " with " + data));
+		const std::wstring call = L"(obs-request \"" + FromUtf8(type) + L"\"" +
+								  (data.empty() ? std::wstring() : L" \"" + FromUtf8(data) + L"\"") + L")";
 		if (!g_obsRequest)
 		{
 			LOG_WARN("obs-request " + type + " ignored: no OBS request handler");
+			StatusWindow::AddEvent(L"CLIPS out", call + L" ignored: no OBS request handler");
 			return 0;
 		}
+		bool sent = false;
 		try
 		{
-			return g_obsRequest(type, data) ? 1 : 0;
+			sent = g_obsRequest(type, data);
 		}
 		catch (const std::exception& e)
 		{
 			LOG_ERROR("obs-request " + type + " failed: " + e.what());
+			StatusWindow::AddEvent(L"CLIPS out", call + L" failed: " + FromUtf8(e.what()));
 			return 0;
 		}
+		StatusWindow::AddEvent(L"CLIPS out", call + (sent ? L" -> sent to OBS" : L" -> not sent"));
+		return sent ? 1 : 0;
 	}
 
 	// Asserts the facts kept by SetStateFact again (after a reset cleared working memory).
@@ -220,6 +230,7 @@ namespace
 		std::set<std::wstring> found;
 		ot_fact_slot_strings(g_env, "speech-command", "phrase", AddCommandPhrase, &found);
 		std::vector<std::wstring> phrases(found.begin(), found.end());
+		StatusWindow::SetValue(L"Speech", L"Command phrases", std::to_wstring(phrases.size()));
 		if (phrases == g_commandPhrases) return;
 		g_commandPhrases = phrases;
 		LOG_INFO(L"Speech command phrases changed: " + std::to_wstring(phrases.size()) + L" phrase(s)");
@@ -804,6 +815,7 @@ void Reset()
 	LOG_DEBUG(L"Reset working memory");
 	if (g_env)
 	{
+		StatusWindow::AddEvent(L"CLIPS in", L"(reset)");
 		ot_reset(g_env);
 		ApplyStateFacts();
 		NotifyCommandPhrases();
@@ -818,6 +830,8 @@ bool Assert(const std::wstring& fact)
 		LOG_DEBUG(L"Asserted " + fact);
 	else
 		LOG_WARN(L"Could not assert " + fact + (g_env ? L"" : L" (the rules engine is not loaded)"));
+	StatusWindow::AddEvent(L"CLIPS in", L"(assert " + fact + L")" + (ok ? L"" : L" failed"));
+	StatusWindow::SetValue(L"CLIPS", L"Last input", fact + (ok ? L"" : L" (failed)"), true);
 	return ok;
 }
 
@@ -830,6 +844,7 @@ long long Run(long long limit)
 	}
 	const long long fired = ot_run(g_env, limit);
 	LOG_DEBUG(L"Run fired " + std::to_wstring(fired) + L" rule(s) (limit " + std::to_wstring(limit) + L")");
+	StatusWindow::SetValue(L"CLIPS", L"Last run", std::to_wstring(fired) + L" rule(s) fired", true);
 	NotifyCommandPhrases();
 	return fired;
 }
@@ -842,6 +857,9 @@ void SetStateFact(const std::wstring& relation, const std::wstring& fact)
 	if (fact.empty()) g_stateFacts.erase(it);
 	else g_stateFacts[relation] = fact;
 	LOG_INFO(fact.empty() ? L"State fact removed: " + relation : L"State fact: " + fact);
+	const std::wstring input = fact.empty() ? L"state fact removed: " + relation : L"state fact " + fact;
+	StatusWindow::AddEvent(L"CLIPS in", input);
+	StatusWindow::SetValue(L"CLIPS", L"Last input", input, true);
 	if (!g_env)
 	{
 		LOG_WARN(L"State fact not applied: the rules engine is not loaded");
@@ -864,9 +882,12 @@ void Heard(const std::wstring& text)
 	const std::wstring spoken = phrase;
 	if (!WakeWord::Strip(phrase))
 	{
+		StatusWindow::SetValue(L"Speech", L"Last command", L"Ignored \"" + spoken + L"\" (no wake word \"" +
+							   std::wstring(WakeWord::Name) + L"\")", true);
 		AddLog(L"Ignored: \"" + spoken + L"\" (commands start with \"" + WakeWord::Name + L"\")");
 		return;
 	}
+	StatusWindow::SetValue(L"Speech", L"Last command", L"\"" + phrase + L"\" (sent to CLIPS)", true);
 	AddLog(L"Heard: \"" + spoken + L"\" -> \"" + phrase + L"\"");
 	if (!Assert(L"(speech-heard \"" + phrase + L"\")"))
 		return;
@@ -891,30 +912,49 @@ void SetCommandPhrasesHandler(std::function<void(const std::vector<std::wstring>
 	}
 }
 
+std::wstring EngineSummary()
+{
+	if (!g_env)
+		return L"not running. " + g_loadError;
+	long long rules = 0, facts = 0;
+	ot_eval_int(g_env, "(length$ (get-defrule-list *))", &rules);
+	ot_eval_int(g_env, "(length$ (get-fact-list *))", &facts);
+	std::wstring o = L"CLIPS " + FromUtf8(ot_version()) + L" running with " + std::to_wstring(rules) + L" rule(s) and " +
+					 std::to_wstring(facts) + L" fact(s).";
+	if (!g_loadError.empty()) o += L" The rules file has an error, so the previous rules are still active.";
+	return o;
+}
+
+std::wstring FactsText()
+{
+	if (!g_env) return {};
+	std::string f;
+	ot_command(g_env, "(facts)", AppendText, &f);
+	std::wistringstream in(FromUtf8(f));
+	std::wstring line, o;
+	while (std::getline(in, line))
+	{
+		if (!line.empty() && line.back() == L'\r') line.pop_back();
+		if (line.empty()) continue;
+		o += line + L"\n";
+	}
+	return o;
+}
+
 std::wstring LiveView()
 {
 	FlushErrors();
-	std::wstring o;
+	std::wstring o = L"Engine: " + EngineSummary();
 	if (!g_env)
-		o += L"Engine: not running. " + g_loadError + L"\n";
+		o += L"\n";
 	else
 	{
-		long long rules = 0, facts = 0;
-		ot_eval_int(g_env, "(length$ (get-defrule-list *))", &rules);
-		ot_eval_int(g_env, "(length$ (get-fact-list *))", &facts);
-		o += L"Engine: CLIPS " + FromUtf8(ot_version()) + L" running with " + std::to_wstring(rules) + L" rule(s) and " +
-			 std::to_wstring(facts) + L" fact(s).";
-		if (!g_loadError.empty()) o += L" The rules file has an error, so the previous rules are still active.";
 		o += L"\n\nFacts:\n";
-		std::string f;
-		ot_command(g_env, "(facts)", AppendText, &f);
-		std::wistringstream in(FromUtf8(f));
+		std::wistringstream in(FactsText());
 		std::wstring line;
 		bool any = false;
 		while (std::getline(in, line))
 		{
-			if (!line.empty() && line.back() == L'\r') line.pop_back();
-			if (line.empty()) continue;
 			o += L"  " + line + L"\n";
 			any = true;
 		}
@@ -1990,6 +2030,7 @@ namespace
 
 		g_conLiveCmd = cmd;
 		LOG_INFO(L"Console command: " + cmd);
+		StatusWindow::AddEvent(L"CLIPS in", L"console: " + cmd);
 		ConsoleAppend(hWnd, L"CLIPS> " + cmd + L"\n");
 		ConsoleAppend(hWnd, ConsoleExec(cmd));
 	}

@@ -57,6 +57,9 @@
     <ClInclude Include="WakeWord.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="StatusWindow.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="clips\obstalk_bridge.h">
       <Filter>CLIPS</Filter>
     </ClInclude>
@@ -84,6 +87,9 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="Logger.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="StatusWindow.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="clips\*.c">

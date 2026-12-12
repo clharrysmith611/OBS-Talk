@@ -3,6 +3,10 @@
 Read this every time you are asked to add or change a speech command or a CLIPS rule in OBS-Talk.
 Make every file change yourself; never ask the user to edit or add files.
 
+**Every new feature, command or function may need a status element in the Status window** (View > Show
+Status). Decide what a user or developer would want to watch while it runs and add it; see
+[Status window](#status-window-view--show-status) below.
+
 ## How a speech command flows
 
 1. `SpeechRecognizer` (SAPI, background thread) recognizes a phrase and calls `OnRecognized`. It listens with one
@@ -61,6 +65,7 @@ https://github.com/obsproject/obs-websocket/blob/master/docs/generated/protocol.
 | `obs-request` handler (JSON parse, send) | `WM_CREATE` in `OBS-Talk\OBS-Talk.cpp` |
 | State facts from OBS (`obs-recording`, `obs-streaming`) | `WM_APP_OBS_RECORDING`, `WM_APP_OBS_STREAMING` and `UpdateConnectionUi` in `OBS-Talk\OBS-Talk.cpp` |
 | OBS events received | `ObsWebSocket::HandleMessage` in `OBS-Talk\ObsWebSocket.cpp` (subscribed: `EventSubscriptionOutputs` only) |
+| Status window (View > Show Status): rows, activity, CLIPS facts | `OBS-Talk\StatusWindow.h` / `.cpp` (`kDefaultRows`, `RefreshPolled()`) |
 | The user's live rules file | `%APPDATA%\OBS-Talk\OBS-Talk Rules.clp` |
 
 ## Checklist: add a speech command for an existing OBS request
@@ -107,6 +112,9 @@ Usually only `DefaultRuleConstructs()` changes; no C++ logic is needed.
    `DefaultRulesText()` and in the table above.
 7. **Build** (`run_build` on `OBS-Talk\OBS-Talk.vcxproj`) and **test the rules** (below).
 8. Follow the logging rules in `OBS-Talk\Logger.h` for any C++ you add.
+9. **Status window**: decide whether the command needs a status element (see
+   [Status window](#status-window-view--show-status)). A command that only uses existing state facts and
+   `obs-request` is already shown (text heard, CLIPS input/output, OBS requests); new state or C++ usually needs a row.
 
 ## Checklist: a command that needs something new in C++
 
@@ -120,6 +128,36 @@ Usually only `DefaultRuleConstructs()` changes; no C++ logic is needed.
   `ot_set_request_handler`. Never call Windows headers from `obstalk_bridge.c`.
 - Everything in `ClipsEngine` runs on the UI thread; marshal from worker threads with `PostMessageW` and a
   heap-allocated payload, like the existing `WM_APP_*` messages.
+- **Status**: show the new state, setting or result in the Status window (next section), e.g. a new OBS state
+  gets an `OBS` row updated where the state fact is set.
+
+## Status window (View > Show Status)
+
+**View > Show Status** in the main window opens an always-on-top window (`OBS-Talk\StatusWindow.cpp`) with the
+detailed status of OBS-Talk and OBS. The menu item is a check box; closing the window clears the check mark
+(`StatusWindow::SetOnClosed` -> `SetShowStatusCheck` in `OBS-Talk.cpp`). It shows:
+
+- **Status** rows grouped by area: `OBS` (connection, status text, recording, streaming, last request, last error),
+  `Speech` (recognizer, microphone, command phrases, last heard, last command), `CLIPS` (engine, rules file,
+  load error, last input, last output, last run).
+- **Activity**: a time-stamped list (newest 500) of text heard, CLIPS input (`CLIPS in`: asserts, state facts,
+  console commands), CLIPS output (`CLIPS out`: `obs-request` calls; `CLIPS`: printout `Output:` lines, errors and
+  engine messages from `AddLog`) and OBS events.
+- **CLIPS facts**: working memory, refreshed every second while the window is open.
+
+The status is kept while the window is closed, so it shows the current values when opened. All calls are UI-thread only.
+
+**When you add a feature, command or function, it may need a status element.** Ask what someone watching it
+run would need to see, then:
+
+| You have | Do |
+|----------|----|
+| A value that changes (state, setting in use, last result) | `StatusWindow::SetValue(L"Area", L"Item", value, stamp)` where it changes, and add the row to `kDefaultRows` in `StatusWindow.cpp` (fixed place + initial value). Use an existing area or a new one. |
+| Something that happens (request, result, error) | `StatusWindow::AddEvent(L"Source", text)` |
+| Something that must be read rather than reported | add it to `RefreshPolled()` in `StatusWindow.cpp` (runs every second while open) |
+| Data from a worker thread | post it to the UI thread first (a `WM_APP_*` message in `OBS-Talk.cpp`, like `WM_APP_SPEECH_STATUS`) |
+
+Keep the values short (one line; line breaks are shown as spaces) and never show secrets (passwords, tokens).
 
 ## Existing users (merge behavior)
 

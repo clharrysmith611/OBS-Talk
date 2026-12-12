@@ -13,6 +13,8 @@ namespace AudioSettings
 	// Endpoint ID (IMMDevice::GetId) of the selected microphone; empty means the Windows default
 	// recording device. Pass it to SpeechRecognizer::SetInputDevice.
 	std::wstring InputDeviceId();
+	// Name of the selected microphone, or "Windows default recording device"; for status display.
+	std::wstring InputDeviceName();
 	// Called with the new InputDeviceId() after the user saves a microphone in the window.
 	void SetOnInputDeviceChanged(std::function<void(const std::wstring& endpointId)> handler);
 

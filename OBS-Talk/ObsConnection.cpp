@@ -9,6 +9,7 @@
 #include "ObsConnection.h"
 #include "ClipsEngine.h"
 #include "Logger.h"
+#include "StatusWindow.h"
 
 #include <commctrl.h>
 #include <shellapi.h>
@@ -68,6 +69,7 @@ namespace
 
 	void SetStatus(const std::wstring& text)
 	{
+		StatusWindow::SetValue(L"OBS", L"Status", text);
 		if (g_statusBar)
 			SendMessageW(g_statusBar, SB_SETTEXTW, 0, (LPARAM)text.c_str());
 	}
