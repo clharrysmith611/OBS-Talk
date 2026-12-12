@@ -30,6 +30,7 @@ public:
 
 	std::function<void(ConnectionState, const std::wstring& message)> OnConnectionChanged;
 	std::function<void(bool active, const std::wstring& outputState)> OnRecordStateChanged;
+	std::function<void(bool active)> OnStreamStateChanged;
 	std::function<void(const std::string& requestType, const std::wstring& error)> OnRequestFailed;
 
 	ObsWebSocket() = default;
@@ -47,6 +48,7 @@ public:
 
 	bool ToggleRecord() { return SendRequest("ToggleRecord"); }
 	bool GetRecordStatus() { return SendRequest("GetRecordStatus"); }
+	bool GetStreamStatus() { return SendRequest("GetStreamStatus"); }
 
 private:
 	void Run(std::wstring host, INTERNET_PORT port, std::string password);

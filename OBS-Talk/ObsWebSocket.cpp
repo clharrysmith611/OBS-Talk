@@ -355,6 +355,7 @@ void ObsWebSocket::HandleMessage(const json& msg, const std::string& password)
 		m_identified = true;
 		ReportState(ConnectionState::Connected, L"Connected to OBS");
 		GetRecordStatus();
+		GetStreamStatus();
 		break;
 
 	case OpEvent:
@@ -367,6 +368,13 @@ void ObsWebSocket::HandleMessage(const json& msg, const std::string& password)
 					 (data.value("outputPath", json()).is_string() ? " (" + data["outputPath"].get<std::string>() + ")" : std::string()));
 			if (OnRecordStateChanged)
 				OnRecordStateChanged(data.value("outputActive", false), FriendlyOutputState(data.value("outputState", "")));
+		}
+		else if (eventType == "StreamStateChanged")
+		{
+			const json data = d.value("eventData", json::object());
+			LOG_INFO("Streaming state changed: " + data.value("outputState", std::string("?")));
+			if (OnStreamStateChanged)
+				OnStreamStateChanged(data.value("outputActive", false));
 		}
 		else
 			LOG_DEBUG("OBS event " + eventType);
@@ -395,9 +403,17 @@ void ObsWebSocket::HandleMessage(const json& msg, const std::string& password)
 			if (OnRecordStateChanged)
 				OnRecordStateChanged(active, active ? (paused ? L"Paused" : L"Recording") : L"Stopped");
 		}
+		else if (requestType == "GetStreamStatus")
+		{
+			const bool active = data.value("outputActive", false);
+			const bool reconnecting = data.value("outputReconnecting", false);
+			LOG_INFO(std::string("Stream status: ") + (active ? (reconnecting ? "reconnecting" : "streaming") : "stopped"));
+			if (OnStreamStateChanged)
+				OnStreamStateChanged(active);
+		}
 		else
 			LOG_DEBUG("Request " + requestType + " (id " + d.value("requestId", std::string("?")) + ") succeeded");
-		// ToggleRecord's state change arrives through the RecordStateChanged event.
+		// Record and stream state changes arrive through the RecordStateChanged and StreamStateChanged events.
 		break;
 	}
 

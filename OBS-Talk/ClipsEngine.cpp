@@ -5,6 +5,7 @@
 #include "framework.h"
 #include "ClipsEngine.h"
 #include "Logger.h"
+#include "WakeWord.h"
 
 #include <shlobj.h>
 #include <shellapi.h>
@@ -38,6 +39,8 @@ namespace
 	std::deque<LogLine> g_log;                          // recent engine messages for the live view
 	std::map<std::wstring, std::wstring> g_stateFacts;  // relation -> fact kept by SetStateFact
 	std::function<bool(const std::string&, const std::string&)> g_obsRequest;
+	std::function<void(const std::vector<std::wstring>&)> g_onCommandPhrases;
+	std::vector<std::wstring> g_commandPhrases;         // last phrases sent to g_onCommandPhrases
 
 	// When DefaultRuleConstructs() changes (for example after an update), its fingerprint no longer
 	// matches ClipsRules.json "defaultRulesHash" and the defaults are merged, saved and applied at start.
@@ -201,6 +204,26 @@ namespace
 				space = true;
 		}
 		return o;
+	}
+
+	void AddCommandPhrase(void* ctx, const char* text)
+	{
+		if (!text) return;
+		const std::wstring phrase = NormalizeSpeech(FromUtf8(text));
+		if (!phrase.empty()) static_cast<std::set<std::wstring>*>(ctx)->insert(phrase);
+	}
+
+	// Sends the phrases of the (speech-command (phrase ...)) facts to the speech recognizer when they changed.
+	void NotifyCommandPhrases()
+	{
+		if (!g_onCommandPhrases || !g_env) return;
+		std::set<std::wstring> found;
+		ot_fact_slot_strings(g_env, "speech-command", "phrase", AddCommandPhrase, &found);
+		std::vector<std::wstring> phrases(found.begin(), found.end());
+		if (phrases == g_commandPhrases) return;
+		g_commandPhrases = phrases;
+		LOG_INFO(L"Speech command phrases changed: " + std::to_wstring(phrases.size()) + L" phrase(s)");
+		g_onCommandPhrases(g_commandPhrases);
 	}
 
 	// Loads the rules text; false with CLIPS's messages.
@@ -383,7 +406,7 @@ std::wstring DefaultRulesText()
 		L"; Add deftemplate, deffacts, deffunction and defrule constructs below.\n"
 		L"; Text after a semicolon is a comment.\n"
 		L";\n"
-		L"; The default speech commands and recording rules are at the end of this file.\n"
+		L"; The default speech commands, recording and streaming rules are at the end of this file.\n"
 		L"\n"
 		L"; ============================================================================\n"
 		L"; INSTRUCTIONS FOR AN AI ASSISTANT WRITING RULES FOR THIS FILE\n"
@@ -399,9 +422,12 @@ std::wstring DefaultRulesText()
 		L";   CLIPS 6.4 has no (initial-fact); do not match on it.\n"
 		L"; - Rules fire when OBS-Talk runs the agenda (after every fact it asserts)\n"
 		L";   or when the user types (run) in the CLIPS Console. Facts OBS-Talk asserts:\n"
-		L";     (speech-heard \"words\")  each phrase the microphone hears: lowercase,\n"
-		L";                             no punctuation, single spaces.\n"
+		L";     (speech-heard \"words\")  each phrase the microphone hears that starts with\n"
+		L";                             the wake word OBS, without the wake word:\n"
+		L";                             \"OBS start recording\" -> \"start recording\".\n"
+		L";                             Lowercase, no punctuation, single spaces.\n"
 		L";     (obs-recording on|off)  OBS recording state; absent while not connected.\n"
+		L";     (obs-streaming on|off)  OBS streaming state; absent while not connected.\n"
 		L"; - (obs-request \"RequestType\") sends an obs-websocket v5 request to OBS,\n"
 		L";   such as \"StartRecord\". Pass requestData as a JSON string:\n"
 		L";   (obs-request \"SetCurrentProgramScene\" \"{\\\"sceneName\\\":\\\"Game\\\"}\")\n"
@@ -409,6 +435,8 @@ std::wstring DefaultRulesText()
 		L"; - Speech commands: add (speech-command (phrase \"words\") (command name))\n"
 		L";   facts in a new deffacts, and a defrule that matches ?c <- (command name),\n"
 		L";   retracts ?c and does the work. See the SPEECH COMMANDS section below.\n"
+		L";   The recognizer listens for every speech-command phrase exactly, after\n"
+		L";   the wake word, so list each wording as its own phrase, without \"obs\".\n"
 		L"; - (printout t ...) lines appear as \"Output:\" messages in the live view of\n"
 		L";   the CLIPS Rules window. (exit) is disabled.\n"
 		L";\n"
@@ -568,7 +596,84 @@ std::wstring DefaultRuleConstructs()
 		L"   (retract ?c)\n"
 		L"   (if (obs-request \"ToggleRecord\")\n"
 		L"      then (printout t \"Toggling the recording\" crlf)\n"
-		L"      else (printout t \"Cannot toggle recording: not connected to OBS\" crlf)))\n";
+		L"      else (printout t \"Cannot toggle recording: not connected to OBS\" crlf)))\n"
+		L"\n"
+		L"; ============================================================================\n"
+		L"; STREAMING\n"
+		L"; ============================================================================\n"
+		L"\n"
+		L"; Spoken phrases that start, stop or toggle streaming.\n"
+		L"(deffacts streaming-speech-commands \"Spoken phrases that start, stop or toggle streaming in OBS.\"\n"
+		L"   (speech-command (phrase \"start streaming\") (command start-streaming))\n"
+		L"   (speech-command (phrase \"start the stream\") (command start-streaming))\n"
+		L"   (speech-command (phrase \"start a stream\") (command start-streaming))\n"
+		L"   (speech-command (phrase \"start stream\") (command start-streaming))\n"
+		L"   (speech-command (phrase \"start streaming now\") (command start-streaming))\n"
+		L"   (speech-command (phrase \"begin streaming\") (command start-streaming))\n"
+		L"   (speech-command (phrase \"begin the stream\") (command start-streaming))\n"
+		L"   (speech-command (phrase \"turn on streaming\") (command start-streaming))\n"
+		L"   (speech-command (phrase \"turn on the stream\") (command start-streaming))\n"
+		L"   (speech-command (phrase \"turn streaming on\") (command start-streaming))\n"
+		L"   (speech-command (phrase \"go live\") (command start-streaming))\n"
+		L"   (speech-command (phrase \"stop streaming\") (command stop-streaming))\n"
+		L"   (speech-command (phrase \"stop the stream\") (command stop-streaming))\n"
+		L"   (speech-command (phrase \"stop stream\") (command stop-streaming))\n"
+		L"   (speech-command (phrase \"stop streaming now\") (command stop-streaming))\n"
+		L"   (speech-command (phrase \"end streaming\") (command stop-streaming))\n"
+		L"   (speech-command (phrase \"end the stream\") (command stop-streaming))\n"
+		L"   (speech-command (phrase \"end stream\") (command stop-streaming))\n"
+		L"   (speech-command (phrase \"finish streaming\") (command stop-streaming))\n"
+		L"   (speech-command (phrase \"turn off streaming\") (command stop-streaming))\n"
+		L"   (speech-command (phrase \"turn off the stream\") (command stop-streaming))\n"
+		L"   (speech-command (phrase \"turn streaming off\") (command stop-streaming))\n"
+		L"   (speech-command (phrase \"toggle streaming\") (command toggle-streaming))\n"
+		L"   (speech-command (phrase \"toggle the stream\") (command toggle-streaming))\n"
+		L"   (speech-command (phrase \"toggle stream\") (command toggle-streaming)))\n"
+		L"\n"
+		L"; Starts streaming unless OBS is already streaming.\n"
+		L"(defrule start-streaming \"Starts streaming in OBS unless it is already streaming.\"\n"
+		L"   ?c <- (command start-streaming)\n"
+		L"   (not (obs-streaming on))\n"
+		L"   =>\n"
+		L"   (retract ?c)\n"
+		L"   (if (obs-request \"StartStream\")\n"
+		L"      then (printout t \"Starting the stream\" crlf)\n"
+		L"      else (printout t \"Cannot start streaming: not connected to OBS\" crlf)))\n"
+		L"\n"
+		L"; Says so when asked to start streaming while OBS is already streaming.\n"
+		L"(defrule start-streaming-already-on \"Ignores start-streaming while OBS is already streaming.\"\n"
+		L"   ?c <- (command start-streaming)\n"
+		L"   (obs-streaming on)\n"
+		L"   =>\n"
+		L"   (retract ?c)\n"
+		L"   (printout t \"OBS is already streaming\" crlf))\n"
+		L"\n"
+		L"; Stops streaming unless OBS is known to be stopped.\n"
+		L"(defrule stop-streaming \"Stops streaming in OBS unless it is already stopped.\"\n"
+		L"   ?c <- (command stop-streaming)\n"
+		L"   (not (obs-streaming off))\n"
+		L"   =>\n"
+		L"   (retract ?c)\n"
+		L"   (if (obs-request \"StopStream\")\n"
+		L"      then (printout t \"Stopping the stream\" crlf)\n"
+		L"      else (printout t \"Cannot stop streaming: not connected to OBS\" crlf)))\n"
+		L"\n"
+		L"; Says so when asked to stop streaming while OBS is not streaming.\n"
+		L"(defrule stop-streaming-already-off \"Ignores stop-streaming while OBS is not streaming.\"\n"
+		L"   ?c <- (command stop-streaming)\n"
+		L"   (obs-streaming off)\n"
+		L"   =>\n"
+		L"   (retract ?c)\n"
+		L"   (printout t \"OBS is not streaming\" crlf))\n"
+		L"\n"
+		L"; Starts streaming when stopped, and stops it when streaming.\n"
+		L"(defrule toggle-streaming \"Toggles streaming in OBS.\"\n"
+		L"   ?c <- (command toggle-streaming)\n"
+		L"   =>\n"
+		L"   (retract ?c)\n"
+		L"   (if (obs-request \"ToggleStream\")\n"
+		L"      then (printout t \"Toggling the stream\" crlf)\n"
+		L"      else (printout t \"Cannot toggle streaming: not connected to OBS\" crlf)))\n";
 }
 
 void Initialize()
@@ -662,6 +767,7 @@ bool Reload(std::wstring& error)
 	ApplyStateFacts();
 	g_loadError.clear();
 	AddLog(L"Rules loaded from " + path);
+	NotifyCommandPhrases();
 	return true;
 }
 
@@ -700,6 +806,7 @@ void Reset()
 	{
 		ot_reset(g_env);
 		ApplyStateFacts();
+		NotifyCommandPhrases();
 	}
 	else LOG_WARN(L"Reset ignored: the rules engine is not loaded");
 }
@@ -723,6 +830,7 @@ long long Run(long long limit)
 	}
 	const long long fired = ot_run(g_env, limit);
 	LOG_DEBUG(L"Run fired " + std::to_wstring(fired) + L" rule(s) (limit " + std::to_wstring(limit) + L")");
+	NotifyCommandPhrases();
 	return fired;
 }
 
@@ -747,13 +855,19 @@ void SetStateFact(const std::wstring& relation, const std::wstring& fact)
 
 void Heard(const std::wstring& text)
 {
-	const std::wstring phrase = NormalizeSpeech(text);
+	std::wstring phrase = NormalizeSpeech(text);
 	if (phrase.empty())
 	{
 		LOG_DEBUG(L"Ignored a recognized phrase with no words: \"" + text + L"\"");
 		return;
 	}
-	AddLog(L"Heard: \"" + phrase + L"\"");
+	const std::wstring spoken = phrase;
+	if (!WakeWord::Strip(phrase))
+	{
+		AddLog(L"Ignored: \"" + spoken + L"\" (commands start with \"" + WakeWord::Name + L"\")");
+		return;
+	}
+	AddLog(L"Heard: \"" + spoken + L"\" -> \"" + phrase + L"\"");
 	if (!Assert(L"(speech-heard \"" + phrase + L"\")"))
 		return;
 	const long long fired = Run();
@@ -764,6 +878,17 @@ void Heard(const std::wstring& text)
 void SetObsRequestHandler(std::function<bool(const std::string& requestType, const std::string& jsonData)> handler)
 {
 	g_obsRequest = std::move(handler);
+}
+
+void SetCommandPhrasesHandler(std::function<void(const std::vector<std::wstring>& phrases)> handler)
+{
+	g_onCommandPhrases = std::move(handler);
+	g_commandPhrases.clear();
+	if (g_onCommandPhrases)
+	{
+		if (g_env) NotifyCommandPhrases();
+		else g_onCommandPhrases(g_commandPhrases);
+	}
 }
 
 std::wstring LiveView()
@@ -1843,7 +1968,10 @@ namespace
 		if (!g_env)
 			out = "The rules engine is not loaded. Fix the rules in the CLIPS Rules window first.\n";
 		else
+		{
 			ot_command(g_env, ToUtf8(cmd).c_str(), AppendText, &out);
+			NotifyCommandPhrases();
+		}
 		if (!out.empty() && out.back() != '\n') out += '\n';
 		return FromUtf8(out);
 	}

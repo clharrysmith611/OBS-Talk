@@ -5,10 +5,16 @@ Make every file change yourself; never ask the user to edit or add files.
 
 ## How a speech command flows
 
-1. `SpeechRecognizer` (SAPI dictation, background thread) recognizes a phrase and calls `OnRecognized`.
+1. `SpeechRecognizer` (SAPI, background thread) recognizes a phrase and calls `OnRecognized`. It listens with one
+   grammar holding two rules: the wake word followed by any `speech-command` phrase in working memory (phrases
+   sent by `ClipsEngine::SetCommandPhrasesHandler` whenever they change) and free speech (dictation words). So
+   "OBS start recording" is heard exactly rather than as a near miss like "star reporting", and other speech still
+   comes through. The log shows `Recognized command:` for command-rule results and `Recognized:` for free speech.
 2. `OBS-Talk.cpp` posts `WM_APP_SPEECH_RECOGNIZED` to the UI thread, which calls `ClipsEngine::Heard(text)`.
 3. `Heard` normalizes the text (lowercase; letters, digits and apostrophes only; single spaces), so
-   `"Turn off  Recording."` becomes `turn off recording`. Then it asserts `(speech-heard "turn off recording")` and runs the rules.
+   `"OBS, Turn off  Recording."` becomes `obs turn off recording`. It then requires and removes the **wake word**
+   (`WakeWord::Strip`, `OBS-Talk\WakeWord.h`): phrases that do not start with it are logged as `Ignored:` and
+   never reach CLIPS. Then it asserts `(speech-heard "turn off recording")` and runs the rules.
 4. The `speech-to-command` rule (salience 10) finds a matching
    `(speech-command (phrase "turn off recording") (command stop-recording))` fact, retracts the heard fact
    and asserts `(command stop-recording)`.
@@ -21,6 +27,11 @@ Make every file change yourself; never ask the user to edit or add files.
 Matching is **exact on the whole normalized phrase** (no substring matching), so ordinary talk never
 triggers a command by accident. Every wording a user might say must be listed as its own phrase.
 
+**Wake word.** Every spoken command starts with "OBS", e.g. "OBS start recording" or "O B S start recording".
+The recognizer may write it in other ways ("o b s", "ob s", "oh b s", "ok", "okay", ...); all accepted forms are
+listed in `WakeWord::Variants()` in `OBS-Talk\WakeWord.h`, which feeds both the SAPI grammar and `Heard`. Add a
+new mishearing there (normalized: lowercase, single spaces). `speech-command` phrases never include the wake word.
+
 ## What CLIPS rules can use
 
 | Item | Meaning |
@@ -29,6 +40,7 @@ triggers a command by accident. Every wording a user might say must be listed as
 | `(speech-command (phrase "words") (command name))` | Phrase-to-command table (deftemplate `speech-command`). |
 | `(command name)` | Asserted by `speech-to-command`; the command rule must retract it. |
 | `(obs-recording on)` / `(obs-recording off)` | OBS recording state; no fact while disconnected. Kept by `ClipsEngine::SetStateFact`. |
+| `(obs-streaming on)` / `(obs-streaming off)` | OBS streaming state; no fact while disconnected. Kept by `ClipsEngine::SetStateFact`. |
 | `(obs-request "Type")` | Sends an obs-websocket v5 request; returns TRUE when sent, FALSE when not connected. |
 | `(obs-request "Type" "{json}")` | Same, with `requestData` as a JSON object string, e.g. `"{\"sceneName\":\"Game\"}"`. |
 | `(printout t "text" crlf)` | Shows as an `Output:` line in the CLIPS Rules window live view (and in the log). |
@@ -43,9 +55,11 @@ https://github.com/obsproject/obs-websocket/blob/master/docs/generated/protocol.
 | Default rules shipped with the app | `DefaultRuleConstructs()` in `OBS-Talk\ClipsEngine.cpp` |
 | Instructions comment at the top of a new rules file | `DefaultRulesText()` in `OBS-Talk\ClipsEngine.cpp` |
 | Default-rules fingerprint (auto-merge for existing users) | `Fingerprint(DefaultRuleConstructs())` in `OBS-Talk\ClipsEngine.cpp`; stored as `defaultRulesHash` in `%APPDATA%\OBS-Talk\ClipsRules.json` |
-| `obs-request` CLIPS function, `ot_replace_fact` | `OBS-Talk\clips\obstalk_bridge.c` / `.h` |
+| `obs-request` CLIPS function, `ot_replace_fact`, `ot_fact_slot_strings` | `OBS-Talk\clips\obstalk_bridge.c` / `.h` |
+| Command phrases for the recognizer's grammar | `NotifyCommandPhrases()` in `OBS-Talk\ClipsEngine.cpp` -> `SpeechRecognizer::LoadCommandGrammar` |
+| Wake word and its accepted variants | `WakeWord::Variants()` / `WakeWord::Strip()` in `OBS-Talk\WakeWord.h` |
 | `obs-request` handler (JSON parse, send) | `WM_CREATE` in `OBS-Talk\OBS-Talk.cpp` |
-| State facts from OBS (`obs-recording`) | `WM_APP_OBS_RECORDING` and `UpdateConnectionUi` in `OBS-Talk\OBS-Talk.cpp` |
+| State facts from OBS (`obs-recording`, `obs-streaming`) | `WM_APP_OBS_RECORDING`, `WM_APP_OBS_STREAMING` and `UpdateConnectionUi` in `OBS-Talk\OBS-Talk.cpp` |
 | OBS events received | `ObsWebSocket::HandleMessage` in `OBS-Talk\ObsWebSocket.cpp` (subscribed: `EventSubscriptionOutputs` only) |
 | The user's live rules file | `%APPDATA%\OBS-Talk\OBS-Talk Rules.clp` |
 
@@ -96,9 +110,9 @@ Usually only `DefaultRuleConstructs()` changes; no C++ logic is needed.
 
 ## Checklist: a command that needs something new in C++
 
-- **New OBS state** (e.g. streaming on/off, current scene): receive it in `ObsWebSocket::HandleMessage`
+- **New OBS state** (e.g. current scene): receive it in `ObsWebSocket::HandleMessage`
   (add the event subscription bit in `ObsWebSocket.cpp` if needed), post it to the UI thread like
-  `WM_APP_OBS_RECORDING`, and call `ClipsEngine::SetStateFact(L"relation", L"(relation value)")`.
+  `WM_APP_OBS_RECORDING` / `WM_APP_OBS_STREAMING`, and call `ClipsEngine::SetStateFact(L"relation", L"(relation value)")`.
   Pass `L""` to remove the fact (e.g. on disconnect, in `UpdateConnectionUi`). State facts survive
   reloads and resets.
 - **New CLIPS function**: register it with `AddUDF` in `ot_create` in `obstalk_bridge.c` (every environment,
@@ -147,10 +161,15 @@ phrase that must do nothing.
 
 ## Current speech commands
 
+Say the wake word first, e.g. "OBS start recording".
+
 | Command | Phrases | OBS request |
 |---------|---------|-------------|
 | `start-recording` | start recording, start the recording, start a recording, start recording now, begin recording, begin the recording, turn on recording, turn on the recording, turn recording on | `StartRecord` (says "OBS is already recording" when on) |
 | `stop-recording` | stop recording, stop the recording, stop recording now, end recording, end the recording, finish recording, turn off recording, turn off the recording, turn recording off | `StopRecord` (says "OBS is not recording" when off) |
 | `toggle-recording` | toggle recording, toggle the recording, toggle record | `ToggleRecord` |
+| `start-streaming` | start streaming, start the stream, start a stream, start stream, start streaming now, begin streaming, begin the stream, turn on streaming, turn on the stream, turn streaming on, go live | `StartStream` (says "OBS is already streaming" when on) |
+| `stop-streaming` | stop streaming, stop the stream, stop stream, stop streaming now, end streaming, end the stream, end stream, finish streaming, turn off streaming, turn off the stream, turn streaming off | `StopStream` (says "OBS is not streaming" when off) |
+| `toggle-streaming` | toggle streaming, toggle the stream, toggle stream | `ToggleStream` |
 
 Keep this table up to date when you add or change commands.

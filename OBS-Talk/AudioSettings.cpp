@@ -1,4 +1,6 @@
 // AudioSettings.cpp : Microphone selection window and the "audio" section of Settings.json.
+// The window has a level (VU) meter that opens the device selected in the combo in shared mode,
+// so the user can test the microphone before saving it.
 // LOGGING: log device enumeration, microphone changes, settings I/O and failures (see the rules in Logger.h).
 
 #include "framework.h"
@@ -8,7 +10,11 @@
 #include "Logger.h"
 
 #include <mmdeviceapi.h>
+#include <audioclient.h>
+#include <endpointvolume.h>
 #include <wrl/client.h>
+#include <algorithm>
+#include <cmath>
 #include <fstream>
 #include <vector>
 
@@ -35,6 +41,30 @@ namespace
 	Device              g_selected;        // empty id = Windows default recording device
 	std::vector<Device> g_comboDevices;    // combo items after the "Default" entry
 	std::function<void(const std::wstring&)> g_onChanged;   // SetOnInputDeviceChanged
+	HRESULT             g_comInit = E_FAIL; // CoInitializeEx result while the window is open
+
+	constexpr UINT_PTR kMeterTimer = 1;
+	constexpr UINT     kMeterIntervalMs = 33;
+	constexpr float    kMeterRangeDb = 60.0f;      // the bar spans -60 dB .. 0 dBFS
+	constexpr float    kMeterYellow = 1.0f - 18.0f / kMeterRangeDb;
+	constexpr float    kMeterRed = 1.0f - 6.0f / kMeterRangeDb;
+	constexpr float    kMeterDecayPerTick = 0.025f;
+	constexpr ULONGLONG kPeakHoldMs = 1500;
+
+	// A shared-mode capture stream is kept open on the tested device, because a capture endpoint's
+	// meter only reports a level while a stream is running on it.
+	struct LevelMeter
+	{
+		ComPtr<IAudioClient>            client;
+		ComPtr<IAudioCaptureClient>     capture;
+		ComPtr<IAudioMeterInformation>  meter;
+		std::wstring deviceName;
+		std::wstring message;          // shown instead of the bar when no device is open
+		float        level = 0.0f;     // displayed level, 0..1
+		float        hold = 0.0f;      // peak-hold marker, 0..1
+		ULONGLONG    holdTime = 0;
+	};
+	LevelMeter g_meter;
 
 	std::string ToUtf8(const std::wstring& w)
 	{
@@ -218,6 +248,173 @@ namespace
 		return g_font ? g_font : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
 	}
 
+	void InvalidateMeter(HWND hWnd)
+	{
+		if (HWND ctl = GetDlgItem(hWnd, IDC_MIC_METER))
+			InvalidateRect(ctl, nullptr, FALSE);
+	}
+
+	void StopMeter()
+	{
+		if (g_meter.client)
+		{
+			g_meter.client->Stop();
+			LOG_DEBUG(L"Level meter stopped for " + g_meter.deviceName);
+		}
+		g_meter = LevelMeter{};
+	}
+
+	// Opens the device currently selected in the combo (not necessarily the saved one) for the meter.
+	void StartMeter(HWND hWnd)
+	{
+		StopMeter();
+		const int index = (int)SendDlgItemMessageW(hWnd, IDC_MIC_COMBO, CB_GETCURSEL, 0, 0);
+		const bool useDefault = index <= 0 || index > (int)g_comboDevices.size();
+		const std::wstring id = useDefault ? std::wstring() : g_comboDevices[index - 1].id;
+		const std::wstring name = useDefault ? std::wstring(L"the Windows default recording device")
+											 : g_comboDevices[index - 1].name + L" (" + id + L")";
+
+		ComPtr<IMMDeviceEnumerator> enumerator;
+		ComPtr<IMMDevice> device;
+		ComPtr<IAudioMeterInformation> meter;
+		ComPtr<IAudioClient> client;
+		ComPtr<IAudioCaptureClient> capture;
+		WAVEFORMATEX* format = nullptr;
+		HRESULT hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&enumerator));
+		if (SUCCEEDED(hr))
+			hr = useDefault ? enumerator->GetDefaultAudioEndpoint(eCapture, eConsole, &device)
+							: enumerator->GetDevice(id.c_str(), &device);
+		if (SUCCEEDED(hr)) hr = device->Activate(__uuidof(IAudioMeterInformation), CLSCTX_ALL, nullptr, (void**)meter.GetAddressOf());
+		if (SUCCEEDED(hr)) hr = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, (void**)client.GetAddressOf());
+		if (SUCCEEDED(hr)) hr = client->GetMixFormat(&format);
+		if (SUCCEEDED(hr)) hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED, 0, 10000000, 0, format, nullptr);
+		CoTaskMemFree(format);
+		if (SUCCEEDED(hr)) hr = client->GetService(IID_PPV_ARGS(&capture));
+		if (SUCCEEDED(hr)) hr = client->Start();
+		if (FAILED(hr))
+		{
+			LOG_WARN(L"Could not open " + name + L" for the level meter: " + Logger::HResult(hr));
+			g_meter.message = L"Microphone not available";
+			InvalidateMeter(hWnd);
+			return;
+		}
+		g_meter.client = client;
+		g_meter.capture = capture;
+		g_meter.meter = meter;
+		g_meter.deviceName = name;
+		LOG_INFO(L"Level meter started for " + name);
+		InvalidateMeter(hWnd);
+	}
+
+	void UpdateMeter(HWND hWnd)
+	{
+		if (!g_meter.meter) return;
+
+		// Captured audio is discarded; only the endpoint meter is used.
+		HRESULT hr;
+		UINT32 packet = 0;
+		while (SUCCEEDED(hr = g_meter.capture->GetNextPacketSize(&packet)) && packet)
+		{
+			BYTE* data = nullptr;
+			UINT32 frames = 0;
+			DWORD flags = 0;
+			if (FAILED(hr = g_meter.capture->GetBuffer(&data, &frames, &flags, nullptr, nullptr))) break;
+			g_meter.capture->ReleaseBuffer(frames);
+		}
+		float peak = 0.0f;
+		if (SUCCEEDED(hr)) hr = g_meter.meter->GetPeakValue(&peak);
+		if (FAILED(hr))
+		{
+			LOG_WARN(L"The level meter lost " + g_meter.deviceName + L": " + Logger::HResult(hr));
+			StopMeter();
+			g_meter.message = L"Microphone not available";
+			InvalidateMeter(hWnd);
+			return;
+		}
+
+		const float db = peak > 0.0f ? 20.0f * std::log10(peak) : -kMeterRangeDb;
+		const float target = std::clamp((db + kMeterRangeDb) / kMeterRangeDb, 0.0f, 1.0f);
+		const float oldLevel = g_meter.level, oldHold = g_meter.hold;
+		g_meter.level = (std::max)(target, g_meter.level - kMeterDecayPerTick);
+		const ULONGLONG now = GetTickCount64();
+		if (g_meter.level >= g_meter.hold)
+		{
+			g_meter.hold = g_meter.level;
+			g_meter.holdTime = now;
+		}
+		else if (now - g_meter.holdTime > kPeakHoldMs)
+			g_meter.hold = (std::max)(g_meter.level, g_meter.hold - kMeterDecayPerTick);
+		if (g_meter.level != oldLevel || g_meter.hold != oldHold)
+			InvalidateMeter(hWnd);
+	}
+
+	void FillSolid(HDC dc, const RECT& rc, COLORREF color)
+	{
+		SetBkColor(dc, color);
+		ExtTextOutW(dc, 0, 0, ETO_OPAQUE, &rc, nullptr, 0, nullptr);
+	}
+
+	COLORREF MeterColor(float position, bool lit)
+	{
+		if (position > kMeterRed)    return lit ? RGB(235, 55, 45) : RGB(70, 22, 18);
+		if (position > kMeterYellow) return lit ? RGB(240, 200, 40) : RGB(72, 62, 16);
+		return lit ? RGB(45, 205, 75) : RGB(20, 62, 30);
+	}
+
+	void DrawMeter(const DRAWITEMSTRUCT* dis)
+	{
+		const int w = dis->rcItem.right - dis->rcItem.left, h = dis->rcItem.bottom - dis->rcItem.top;
+		if (w <= 0 || h <= 0) return;
+		HDC mem = CreateCompatibleDC(dis->hDC);
+		HBITMAP bmp = CreateCompatibleBitmap(dis->hDC, w, h);
+		if (!mem || !bmp)
+		{
+			if (bmp) DeleteObject(bmp);
+			if (mem) DeleteDC(mem);
+			return;
+		}
+		HGDIOBJ oldBmp = SelectObject(mem, bmp);
+
+		const RECT all = { 0, 0, w, h };
+		FillSolid(mem, all, RGB(110, 110, 110));
+		const RECT back = { 1, 1, w - 1, h - 1 };
+		FillSolid(mem, back, RGB(22, 22, 22));
+		const RECT inner = { 3, 3, w - 3, h - 3 };
+		const int innerW = inner.right - inner.left;
+
+		if (g_meter.meter && innerW > 0)
+		{
+			const int segW = 4, gap = 1;
+			const int litW = (int)std::lround(g_meter.level * innerW);
+			for (int x = inner.left; x < inner.right; x += segW + gap)
+			{
+				const RECT seg = { x, inner.top, (std::min)(x + segW, (int)inner.right), inner.bottom };
+				const float position = (float)(x - inner.left) / innerW;
+				FillSolid(mem, seg, MeterColor(position, x - inner.left < litW));
+			}
+			if (g_meter.hold > 0.01f)
+			{
+				const int x = inner.left + std::clamp((int)std::lround(g_meter.hold * innerW), 2, innerW) - 2;
+				const RECT mark = { x, inner.top, x + 2, inner.bottom };
+				FillSolid(mem, mark, MeterColor(g_meter.hold, true));
+			}
+		}
+		else
+		{
+			RECT text = all;
+			HGDIOBJ oldFont = SelectObject(mem, UiFont());
+			SetBkMode(mem, TRANSPARENT);
+			SetTextColor(mem, RGB(170, 170, 170));
+			DrawTextW(mem, g_meter.message.c_str(), -1, &text, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+			SelectObject(mem, oldFont);
+		}
+
+		BitBlt(dis->hDC, dis->rcItem.left, dis->rcItem.top, w, h, mem, 0, 0, SRCCOPY);
+		SelectObject(mem, oldBmp);
+		DeleteObject(bmp);
+		DeleteDC(mem);
+	}
+
 	void CreateControls(HWND hWnd)
 	{
 		HINSTANCE hi = GetModuleHandleW(nullptr);
@@ -235,7 +432,11 @@ namespace
 		add(L"BUTTON", L"Refresh", WS_TABSTOP | BS_PUSHBUTTON, 0, 15, 98, 90, 28, IDC_MIC_REFRESH);
 		add(L"BUTTON", L"Save", WS_TABSTOP | BS_DEFPUSHBUTTON, 0, 245, 98, 85, 28, IDOK);
 		add(L"BUTTON", L"Cancel", WS_TABSTOP | BS_PUSHBUTTON, 0, 340, 98, 85, 28, IDCANCEL);
+		add(L"STATIC", L"Input level:", 0, 0, 15, 143, 80, 20, IDC_STATIC);
+		add(L"STATIC", L"", SS_OWNERDRAW, 0, 100, 141, 325, 20, IDC_MIC_METER);
 		FillDeviceCombo(hWnd);
+		StartMeter(hWnd);
+		SetTimer(hWnd, kMeterTimer, kMeterIntervalMs, nullptr);
 	}
 
 	LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
@@ -243,8 +444,25 @@ namespace
 		switch (msg)
 		{
 		case WM_CREATE:
+			g_comInit = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+			if (FAILED(g_comInit) && g_comInit != RPC_E_CHANGED_MODE)
+				LOG_ERROR(L"CoInitializeEx failed for the Microphone window: " + Logger::HResult(g_comInit));
 			CreateControls(hWnd);
 			return 0;
+		case WM_TIMER:
+			if (wParam == kMeterTimer)
+			{
+				UpdateMeter(hWnd);
+				return 0;
+			}
+			break;
+		case WM_DRAWITEM:
+			if (wParam == IDC_MIC_METER)
+			{
+				DrawMeter(reinterpret_cast<const DRAWITEMSTRUCT*>(lParam));
+				return TRUE;
+			}
+			break;
 		case WM_COMMAND:
 			switch (LOWORD(wParam))
 			{
@@ -260,7 +478,12 @@ namespace
 				{
 					LOG_INFO(L"User refreshed the microphone list");
 					FillDeviceCombo(hWnd);
+					StartMeter(hWnd);
 				}
+				return 0;
+			case IDC_MIC_COMBO:
+				if (HIWORD(wParam) == CBN_SELCHANGE)
+					StartMeter(hWnd);
 				return 0;
 			}
 			break;
@@ -268,6 +491,10 @@ namespace
 			DestroyWindow(hWnd);
 			return 0;
 		case WM_DESTROY:
+			KillTimer(hWnd, kMeterTimer);
+			StopMeter();
+			if (SUCCEEDED(g_comInit)) CoUninitialize();
+			g_comInit = E_FAIL;
 			g_wnd = nullptr;
 			g_comboDevices.clear();
 			return 0;
@@ -321,7 +548,7 @@ void OpenWindow(HWND owner)
 		registered = RegisterClassExW(&wc) != 0;
 	}
 	const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-	RECT rc = { 0, 0, 440, 140 };
+	RECT rc = { 0, 0, 440, 176 };
 	AdjustWindowRect(&rc, style, FALSE);
 	const int w = rc.right - rc.left, h = rc.bottom - rc.top;
 	RECT ro;

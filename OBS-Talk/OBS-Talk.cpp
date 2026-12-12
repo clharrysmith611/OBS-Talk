@@ -29,8 +29,9 @@
 #define WM_APP_OBS_RECORDING        (WM_APP + 2)    // wParam = recording active (0/1)
 #define WM_APP_OBS_REQUEST_FAILED   (WM_APP + 3)
 #define WM_APP_SPEECH_RECOGNIZED    (WM_APP + 4)    // posted by the SpeechRecognizer thread
+#define WM_APP_OBS_STREAMING        (WM_APP + 5)    // wParam = streaming active (0/1); no lParam payload
 
-constexpr UINT_PTR RecordStatusTimer = 1;
+constexpr UINT_PTR ObsStatusTimer = 1;
 
 // Global Variables:
 HINSTANCE hInst;                                // current instance
@@ -216,6 +217,12 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
             if (!PostMessageW(hWnd, WM_APP_OBS_RECORDING, active ? 1 : 0, (LPARAM)payload))
                 delete payload;
         };
+        g_obs.OnStreamStateChanged = [hWnd](bool active)
+        {
+            if (g_closing) return;
+            if (!PostMessageW(hWnd, WM_APP_OBS_STREAMING, active ? 1 : 0, 0))
+                LOG_WARN(L"Posting the streaming state to the main window failed: " + Logger::Win32Error(GetLastError()));
+        };
         g_obs.OnRequestFailed = [hWnd](const std::string& requestType, const std::wstring& error)
         {
             if (g_closing) return;
@@ -250,6 +257,8 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
         };
         g_speech.SetInputDevice(AudioSettings::InputDeviceId());
         AudioSettings::SetOnInputDeviceChanged([](const std::wstring& endpointId) { g_speech.SetInputDevice(endpointId); });
+        // The speech-command phrases in the CLIPS rules become the recognizer's command grammar.
+        ClipsEngine::SetCommandPhrasesHandler([](const std::vector<std::wstring>& phrases) { g_speech.SetCommandPhrases(phrases); });
         g_speech.Start();
         break;
     case WM_APP_OBS_CONNECTION:
@@ -267,6 +276,9 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
             ClipsEngine::SetStateFact(L"obs-recording", wParam ? L"(obs-recording on)" : L"(obs-recording off)");
         }
         break;
+    case WM_APP_OBS_STREAMING:
+        ClipsEngine::SetStateFact(L"obs-streaming", wParam ? L"(obs-streaming on)" : L"(obs-streaming off)");
+        break;
     case WM_APP_SPEECH_RECOGNIZED:
         {
             std::unique_ptr<std::wstring> text(reinterpret_cast<std::wstring*>(lParam));
@@ -277,11 +289,12 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
         {
             std::unique_ptr<std::wstring> text(reinterpret_cast<std::wstring*>(lParam));
             // OBS accepts connections before it finishes starting; ask again until it is ready.
-            if (text->rfind(L"GetRecordStatus ", 0) == 0 && text->find(L"(code 207)") != std::wstring::npos)
+            if ((text->rfind(L"GetRecordStatus ", 0) == 0 || text->rfind(L"GetStreamStatus ", 0) == 0) &&
+                text->find(L"(code 207)") != std::wstring::npos)
             {
-                LOG_INFO(L"OBS is still starting (code 207); asking for the record status again in 1 second");
+                LOG_INFO(L"OBS is still starting (code 207); asking for the record and stream status again in 1 second");
                 SetDlgItemTextW(hWnd, IDC_RECORD_STATUS, L"Waiting for OBS to finish starting...");
-                SetTimer(hWnd, RecordStatusTimer, 1000, nullptr);
+                SetTimer(hWnd, ObsStatusTimer, 1000, nullptr);
                 break;
             }
             SetDlgItemTextW(hWnd, IDC_RECORD_STATUS, text->c_str());
@@ -291,11 +304,12 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
         Updater::OnMessage(wParam, lParam);
         break;
     case WM_TIMER:
-        if (wParam == RecordStatusTimer)
+        if (wParam == ObsStatusTimer)
         {
-            KillTimer(hWnd, RecordStatusTimer);
-            LOG_DEBUG(L"Asking OBS for the record status again");
+            KillTimer(hWnd, ObsStatusTimer);
+            LOG_DEBUG(L"Asking OBS for the record and stream status again");
             g_obs.GetRecordStatus();
+            g_obs.GetStreamStatus();
         }
         break;
     case WM_SIZE:
@@ -422,6 +436,7 @@ void UpdateConnectionUi(HWND hWnd)
         SetDlgItemTextW(hWnd, IDC_RECORD_BUTTON, L"Toggle Recording");
         SetDlgItemTextW(hWnd, IDC_RECORD_STATUS, L"Not connected to OBS");
         ClipsEngine::SetStateFact(L"obs-recording", L"");
+        ClipsEngine::SetStateFact(L"obs-streaming", L"");
     }
 }
 

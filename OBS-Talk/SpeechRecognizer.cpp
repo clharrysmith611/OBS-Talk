@@ -1,13 +1,13 @@
-// SpeechRecognizer.cpp : Windows SAPI 5 in-process dictation on the selected or default microphone.
+// SpeechRecognizer.cpp : Windows SAPI 5 in-process dictation on the selected or default microphone, plus a
+// command grammar of the exact speech-command phrases.
 // LOGGING: log start/stop, microphone changes, recognized phrases and every recognizer error (see Logger.h).
 
 #include "framework.h"
 #include "SpeechRecognizer.h"
 #include "Logger.h"
+#include "WakeWord.h"
 
 #include <objbase.h>
-#include <mmsystem.h>
-#include <mmddk.h>
 #include <sapi.h>
 #include <wrl/client.h>
 
@@ -15,13 +15,15 @@
 
 #pragma comment(lib, "sapi.lib")
 #pragma comment(lib, "ole32.lib")
-#pragma comment(lib, "winmm.lib")
 
 using Microsoft::WRL::ComPtr;
 
 namespace
 {
 	constexpr ULONGLONG DictationGrammarId = 1;
+	constexpr ULONGLONG CommandGrammarId = 2;
+	constexpr ULONG CommandRuleId = 1;     // the exact speech-command phrases
+	constexpr ULONG FreeSpeechRuleId = 2;  // any other words (dictation)
 
 	std::wstring HResultText(const wchar_t* what, HRESULT hr)
 	{
@@ -49,6 +51,20 @@ namespace
 		ev = {};
 	}
 
+	// The recognizer's language from its token (Attributes\Language, e.g. "409;9"); the user's UI language if unknown.
+	WORD RecognizerLanguage(ISpRecognizer* recognizer)
+	{
+		ComPtr<ISpObjectToken> token;
+		ComPtr<ISpDataKey> attributes;
+		LPWSTR value = nullptr;
+		WORD language = 0;
+		if (SUCCEEDED(recognizer->GetRecognizer(&token)) && SUCCEEDED(token->OpenKey(L"Attributes", &attributes)) &&
+			SUCCEEDED(attributes->GetStringValue(L"Language", &value)) && value)
+			language = static_cast<WORD>(wcstoul(value, nullptr, 16));
+		CoTaskMemFree(value);
+		return language ? language : GetUserDefaultUILanguage();
+	}
+
 	// Sets the recognizer's input to the default Windows recording device.
 	HRESULT UseDefaultMicrophone(ISpRecognizer* recognizer)
 	{
@@ -65,28 +81,36 @@ namespace
 		return hr;
 	}
 
-	// Maps an audio endpoint ID (IMMDevice::GetId) to its waveIn device number, or WAVE_MAPPER if absent.
-	UINT WaveInIdForEndpoint(const std::wstring& endpointId)
+	// Finds the SAPI audio-input token whose DeviceId is the audio endpoint ID (IMMDevice::GetId).
+	HRESULT FindMicrophoneToken(const std::wstring& endpointId, ComPtr<ISpObjectToken>& found)
 	{
-		const UINT count = waveInGetNumDevs();
-		for (UINT i = 0; i < count; ++i)
+		ComPtr<ISpObjectTokenCategory> category;
+		ComPtr<IEnumSpObjectTokens> tokens;
+		HRESULT hr = CoCreateInstance(CLSID_SpObjectTokenCategory, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&category));
+		if (SUCCEEDED(hr)) hr = category->SetId(SPCAT_AUDIOIN, FALSE);
+		if (SUCCEEDED(hr)) hr = category->EnumTokens(nullptr, nullptr, &tokens);
+		if (FAILED(hr)) return hr;
+
+		ComPtr<ISpObjectToken> token;
+		ULONG fetched = 0;
+		while (tokens->Next(1, token.ReleaseAndGetAddressOf(), &fetched) == S_OK && fetched == 1)
 		{
-			const HWAVEIN device = reinterpret_cast<HWAVEIN>(static_cast<UINT_PTR>(i));
-			ULONG size = 0;
-			if (waveInMessage(device, DRV_QUERYFUNCTIONINSTANCEIDSIZE, reinterpret_cast<DWORD_PTR>(&size), 0) != MMSYSERR_NOERROR ||
-				size < sizeof(wchar_t))
-				continue;
-			std::wstring id(size / sizeof(wchar_t), L'\0');
-			if (waveInMessage(device, DRV_QUERYFUNCTIONINSTANCEID, reinterpret_cast<DWORD_PTR>(id.data()), size) != MMSYSERR_NOERROR)
-				continue;
-			if (_wcsicmp(id.c_str(), endpointId.c_str()) == 0)
-				return i;
+			LPWSTR deviceId = nullptr;
+			const bool match = SUCCEEDED(token->GetStringValue(L"DeviceId", &deviceId)) && deviceId &&
+				_wcsicmp(deviceId, endpointId.c_str()) == 0;
+			CoTaskMemFree(deviceId);
+			if (match)
+			{
+				found = token;
+				return S_OK;
+			}
 		}
-		return WAVE_MAPPER;
+		return HRESULT_FROM_WIN32(ERROR_DEVICE_NOT_CONNECTED);
 	}
 
-	// SpMMAudioIn records through waveIn, which always uses the shared-mode audio engine and never
-	// takes exclusive control of the device.
+	// Uses the endpoint's SAPI audio-input token (SpMMAudioIn), the same shared-mode capture path as the
+	// default microphone; it never takes exclusive control of the device. Creating SpMMAudioIn directly and
+	// calling SetDeviceId fails with SPERR_UNINITIALIZED, so the token is required.
 	HRESULT UseMicrophone(ISpRecognizer* recognizer, const std::wstring& endpointId)
 	{
 		if (endpointId.empty())
@@ -94,18 +118,18 @@ namespace
 			LOG_DEBUG(L"Using the Windows default recording device");
 			return UseDefaultMicrophone(recognizer);
 		}
-		const UINT waveInId = WaveInIdForEndpoint(endpointId);
-		if (waveInId == WAVE_MAPPER)
+		ComPtr<ISpObjectToken> token;
+		HRESULT hr = FindMicrophoneToken(endpointId, token);
+		if (FAILED(hr))
 		{
 			LOG_WARN(L"The selected microphone is not connected: " + endpointId);
-			return HRESULT_FROM_WIN32(ERROR_DEVICE_NOT_CONNECTED);
+			return hr;
 		}
-		LOG_DEBUG(L"Using waveIn device " + std::to_wstring(waveInId) + L" for " + endpointId);
-		ComPtr<ISpMMSysAudio> audio;
-		HRESULT hr = CoCreateInstance(CLSID_SpMMAudioIn, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&audio));
-		if (SUCCEEDED(hr)) hr = audio->SetDeviceId(waveInId);
-		if (SUCCEEDED(hr)) hr = recognizer->SetInput(audio.Get(), TRUE);
-		return hr;
+		LPWSTR tokenId = nullptr;
+		if (SUCCEEDED(token->GetId(&tokenId)) && tokenId)
+			LOG_DEBUG(std::wstring(L"Using audio input token ") + tokenId);
+		CoTaskMemFree(tokenId);
+		return recognizer->SetInput(token.Get(), TRUE);
 	}
 }
 
@@ -136,6 +160,84 @@ void SpeechRecognizer::SetInputDevice(const std::wstring& endpointId)
 	LOG_INFO(L"Microphone changed to " + (endpointId.empty() ? std::wstring(L"the Windows default") : endpointId));
 	m_deviceId = endpointId;
 	m_deviceChanged = true;
+}
+
+void SpeechRecognizer::SetCommandPhrases(const std::vector<std::wstring>& phrases)
+{
+	std::lock_guard<std::mutex> lock(m_phraseLock);
+	if (m_phrases == phrases)
+		return;
+	LOG_INFO(L"Command phrases set: " + std::to_wstring(phrases.size()) + L" phrase(s)");
+	m_phrases = phrases;
+	m_phrasesChanged = true;
+}
+
+HRESULT SpeechRecognizer::LoadCommandGrammar(ISpRecoContext* context, unsigned short language, ISpRecoGrammar* dictation,
+										  ComPtr<ISpRecoGrammar>& grammar)
+{
+	std::vector<std::wstring> phrases;
+	{
+		std::lock_guard<std::mutex> lock(m_phraseLock);
+		phrases = m_phrases;
+		m_phrasesChanged = false;
+	}
+	if (grammar)
+	{
+		grammar->SetRuleState(nullptr, nullptr, SPRS_INACTIVE);
+		grammar.Reset();
+	}
+	if (phrases.empty())
+	{
+		LOG_INFO(L"No command phrases; listening with dictation only");
+		return dictation->SetDictationState(SPRS_ACTIVE);
+	}
+
+	// One grammar with two rules: the wake word followed by an exact command phrase ("OBS start recording"),
+	// and any words (FreeSpeech, dictation words in a loop). The engine picks the better path, so commands are
+	// heard exactly and other speech still comes through. A separate active dictation grammar would always win
+	// over the command rule.
+	SPSTATEHANDLE commandRule = nullptr, afterWake = nullptr, freeRule = nullptr, word = nullptr;
+	HRESULT hr = context->CreateGrammar(CommandGrammarId, &grammar);
+	if (SUCCEEDED(hr)) hr = grammar->ResetGrammar(language);
+	if (SUCCEEDED(hr)) hr = grammar->GetRule(L"SpeechCommands", CommandRuleId, SPRAF_TopLevel | SPRAF_Active, TRUE, &commandRule);
+	if (SUCCEEDED(hr)) hr = grammar->CreateNewState(commandRule, &afterWake);
+	const auto& wakeWords = WakeWord::Variants();
+	size_t wakeAdded = 0;
+	for (size_t i = 0; SUCCEEDED(hr) && i < wakeWords.size(); ++i)
+	{
+		const HRESULT hrWake = grammar->AddWordTransition(commandRule, afterWake, wakeWords[i].c_str(), L" ", SPWT_LEXICAL, 1.0f, nullptr);
+		if (SUCCEEDED(hrWake)) ++wakeAdded;
+		else LOG_WARN(HResultText((L"Adding the wake word \"" + wakeWords[i] + L"\"").c_str(), hrWake));
+	}
+	if (SUCCEEDED(hr) && wakeAdded == 0) hr = E_FAIL;
+	size_t added = 0;
+	for (size_t i = 0; SUCCEEDED(hr) && i < phrases.size(); ++i)
+	{
+		const HRESULT hrPhrase = grammar->AddWordTransition(afterWake, nullptr, phrases[i].c_str(), L" ", SPWT_LEXICAL, 1.0f, nullptr);
+		if (SUCCEEDED(hrPhrase)) ++added;
+		else LOG_WARN(HResultText((L"Adding the command phrase \"" + phrases[i] + L"\"").c_str(), hrPhrase));
+	}
+	if (SUCCEEDED(hr) && added == 0) hr = E_FAIL;
+	if (SUCCEEDED(hr)) hr = grammar->GetRule(L"FreeSpeech", FreeSpeechRuleId, SPRAF_TopLevel | SPRAF_Active, TRUE, &freeRule);
+	if (SUCCEEDED(hr)) hr = grammar->CreateNewState(freeRule, &word);
+	if (SUCCEEDED(hr)) hr = grammar->AddRuleTransition(freeRule, word, SPRULETRANS_DICTATION, 1.0f, nullptr);
+	if (SUCCEEDED(hr)) hr = grammar->AddRuleTransition(word, word, SPRULETRANS_DICTATION, 1.0f, nullptr);
+	if (SUCCEEDED(hr)) hr = grammar->AddWordTransition(word, nullptr, nullptr, nullptr, SPWT_LEXICAL, 1.0f, nullptr);
+	if (SUCCEEDED(hr)) hr = grammar->Commit(0);
+	if (SUCCEEDED(hr)) hr = dictation->SetDictationState(SPRS_INACTIVE);
+	if (SUCCEEDED(hr)) hr = grammar->SetRuleState(nullptr, nullptr, SPRS_ACTIVE);
+	if (FAILED(hr))
+	{
+		LOG_ERROR(HResultText(L"Loading the command grammar", hr) + L"; listening with dictation only");
+		if (grammar) grammar->SetRuleState(nullptr, nullptr, SPRS_INACTIVE);
+		grammar.Reset();
+		return dictation->SetDictationState(SPRS_ACTIVE);
+	}
+	wchar_t languageText[8];
+	swprintf_s(languageText, L"%04X", language);
+	LOG_INFO(L"Listening for " + std::to_wstring(added) + L" command phrase(s) after the wake word \"" + WakeWord::Name + L"\" (" +
+			 std::to_wstring(wakeAdded) + L" variant(s)) and free speech (language 0x" + languageText + L")");
+	return S_OK;
 }
 
 void SpeechRecognizer::Run()
@@ -178,6 +280,7 @@ void SpeechRecognizer::Listen(std::wstring& error)
 	ComPtr<ISpRecognizer> recognizer;
 	ComPtr<ISpRecoContext> context;
 	ComPtr<ISpRecoGrammar> dictation;
+	ComPtr<ISpRecoGrammar> commands;
 
 	HRESULT hr = CoCreateInstance(CLSID_SpInprocRecognizer, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&recognizer));
 	if (FAILED(hr)) { error = HResultText(L"Creating the Windows speech recognizer", hr); return; }
@@ -196,8 +299,11 @@ void SpeechRecognizer::Listen(std::wstring& error)
 
 	hr = context->CreateGrammar(DictationGrammarId, &dictation);
 	if (SUCCEEDED(hr)) hr = dictation->LoadDictation(nullptr, SPLO_STATIC);
-	if (SUCCEEDED(hr)) hr = dictation->SetDictationState(SPRS_ACTIVE);
 	if (FAILED(hr)) { error = HResultText(L"Loading dictation", hr); return; }
+
+	const WORD language = RecognizerLanguage(recognizer.Get());
+	hr = LoadCommandGrammar(context.Get(), language, dictation.Get(), commands);
+	if (FAILED(hr)) { error = HResultText(L"Starting dictation", hr); return; }
 
 	hr = recognizer->SetRecoState(SPRST_ACTIVE);
 	if (FAILED(hr)) { error = HResultText(L"Starting recognition", hr); return; }
@@ -209,6 +315,8 @@ void SpeechRecognizer::Listen(std::wstring& error)
 	while (!m_stop && !streamEnded && !m_deviceChanged)
 	{
 		context->WaitForNotifyEvent(200);
+		if (m_phrasesChanged)
+			LoadCommandGrammar(context.Get(), language, dictation.Get(), commands);
 
 		SPEVENT ev = {};
 		ULONG fetched = 0;
@@ -218,10 +326,23 @@ void SpeechRecognizer::Listen(std::wstring& error)
 			{
 				LPWSTR text = nullptr;
 				auto result = reinterpret_cast<ISpRecoResult*>(ev.lParam);
+				bool command = false;
+				signed char confidence = SP_NORMAL_CONFIDENCE;
+				SPPHRASE* phrase = nullptr;
+				if (SUCCEEDED(result->GetPhrase(&phrase)) && phrase)
+				{
+					command = phrase->ullGrammarID == CommandGrammarId && phrase->Rule.ulId == CommandRuleId;
+					confidence = phrase->Rule.Confidence;
+				}
+				CoTaskMemFree(phrase);
 				if (SUCCEEDED(result->GetText(SP_GETWHOLEPHRASE, SP_GETWHOLEPHRASE, TRUE, &text, nullptr)) &&
 					text && *text)
 				{
-					LOG_INFO(std::wstring(L"Recognized: \"") + text + L"\"");
+					if (command)
+						LOG_INFO(std::wstring(L"Recognized command: \"") + text + L"\" (confidence " +
+								 (confidence == SP_HIGH_CONFIDENCE ? L"high" : confidence == SP_LOW_CONFIDENCE ? L"low" : L"normal") + L")");
+					else
+						LOG_INFO(std::wstring(L"Recognized: \"") + text + L"\"");
 					if (OnRecognized)
 						OnRecognized(text);
 				}
@@ -237,6 +358,8 @@ void SpeechRecognizer::Listen(std::wstring& error)
 		}
 	}
 
+	if (commands)
+		commands->SetRuleState(nullptr, nullptr, SPRS_INACTIVE);
 	dictation->SetDictationState(SPRS_INACTIVE);
 	recognizer->SetRecoState(SPRST_INACTIVE_WITH_PURGE);
 	if (streamEnded)

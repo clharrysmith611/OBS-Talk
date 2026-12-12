@@ -1,7 +1,11 @@
 // SpeechRecognizer.h : Speech-to-text with the speech recognizer built into Windows (SAPI 5 in-process
 // recognizer, dictation on the selected or default microphone). Fully offline; no UI.
 //
-// The microphone is always opened in shared mode (waveIn through the Windows audio engine), so OBS
+// Command phrases (SetCommandPhrases) are loaded as a grammar together with free speech, so the recognizer
+// hears "OBS start recording" as the wake word (see WakeWord.h) plus that exact phrase instead of a near miss
+// such as "star reporting", while other speech is still recognized as dictation.
+//
+// The microphone is always opened in shared mode (SAPI SpMMAudioIn through the Windows audio engine), so OBS
 // and other apps can use it at the same time.
 //
 // Recognition runs on its own background thread and does not depend on window focus, so it keeps
@@ -13,12 +17,17 @@
 #pragma once
 
 #include <windows.h>
+#include <wrl/client.h>
 
 #include <atomic>
 #include <functional>
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
+
+struct ISpRecoContext;
+struct ISpRecoGrammar;
 
 class SpeechRecognizer
 {
@@ -42,9 +51,18 @@ public:
 	// Windows default recording device. If listening, switches to the new device right away.
 	void SetInputDevice(const std::wstring& endpointId);
 
+	// Exact phrases (lowercase words separated by spaces) to listen for as commands after the wake word
+	// (WakeWord::Variants, e.g. "OBS start recording"), in addition to dictation. Recognized commands are passed
+	// to OnRecognized like any other phrase, wake word included. If listening, the new phrases take effect right away.
+	void SetCommandPhrases(const std::vector<std::wstring>& phrases);
+
 private:
 	void Run();
 	void Listen(std::wstring& error);
+	// Replaces 'grammar' with a grammar of the wake word followed by the current command phrases, plus free speech,
+	// dictation grammar off; with no phrases (or on failure) only the dictation grammar is active.
+	HRESULT LoadCommandGrammar(ISpRecoContext* context, unsigned short language, ISpRecoGrammar* dictation,
+							   Microsoft::WRL::ComPtr<ISpRecoGrammar>& grammar);
 	void WaitMs(int ms);
 	void ReportStatus(const std::wstring& status);
 
@@ -55,4 +73,8 @@ private:
 	std::mutex m_deviceLock;
 	std::wstring m_deviceId;
 	std::atomic<bool> m_deviceChanged{ false };
+
+	std::mutex m_phraseLock;
+	std::vector<std::wstring> m_phrases;
+	std::atomic<bool> m_phrasesChanged{ false };
 };

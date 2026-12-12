@@ -125,6 +125,23 @@ int ot_replace_fact(void *env, const char *relation, const char *fact)
    return AssertString(e, fact) != NULL;
 }
 
+int ot_fact_slot_strings(void *env, const char *templateName, const char *slot, ot_text_fn fn, void *ctx)
+{
+   Environment *e = (Environment *) env;
+   Fact *f;
+   CLIPSValue v;
+   int n = 0;
+   for (f = GetNextFact(e, NULL); f; f = GetNextFact(e, f))
+     {
+      if (strcmp(DeftemplateName(FactDeftemplate(f)), templateName) != 0) continue;
+      if (GetFactSlot(f, slot, &v) != GSE_NO_ERROR) continue;
+      if (v.header->type != STRING_TYPE && v.header->type != SYMBOL_TYPE) continue;
+      if (fn) fn(ctx, v.lexemeValue->contents);
+      n++;
+     }
+   return n;
+}
+
 long long ot_run(void *env, long long limit) { return Run((Environment *) env, limit); }
 
 int ot_eval_int(void *env, const char *expr, long long *out)

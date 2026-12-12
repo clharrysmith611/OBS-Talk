@@ -54,6 +54,9 @@
     <ClInclude Include="Logger.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="WakeWord.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="clips\obstalk_bridge.h">
       <Filter>CLIPS</Filter>
     </ClInclude>

@@ -154,6 +154,7 @@
     <ClInclude Include="targetver.h" />
     <ClInclude Include="Updater.h" />
     <ClInclude Include="Version.h" />
+    <ClInclude Include="WakeWord.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="AudioSettings.cpp" />

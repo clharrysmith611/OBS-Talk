@@ -28,6 +28,9 @@ int   ot_assert(void *env, const char *fact);
    relation, then asserts fact unless it is NULL or empty. Returns 0 when the
    assert failed. */
 int   ot_replace_fact(void *env, const char *relation, const char *fact);
+/* Calls fn with the value of slot for every fact of deftemplate templateName
+   whose slot holds a string or symbol. Returns the number of values. */
+int   ot_fact_slot_strings(void *env, const char *templateName, const char *slot, ot_text_fn fn, void *ctx);
 /* Runs the agenda (limit -1 = no limit); returns the number of rules fired. */
 long long ot_run(void *env, long long limit);
 /* Evaluates an expression that returns an integer. Returns 0 on failure. */

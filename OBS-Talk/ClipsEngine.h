@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <functional>
 #include <string>
+#include <vector>
 
 // CLIPS 6.4 rules engine for OBS-Talk, with a rules editor window and a CLIPS console.
 // The rules file and the window settings are kept in the Windows app data folder:
@@ -16,7 +17,7 @@ namespace ClipsEngine
 	std::wstring ConfigPath();
 	// Text written to a new rules file: the instructions comment followed by DefaultRuleConstructs().
 	std::wstring DefaultRulesText();
-	// The default constructs only (speech commands, recording rules), for Merge Defaults.
+	// The default constructs only (speech commands, recording and streaming rules), for Merge Defaults.
 	std::wstring DefaultRuleConstructs();
 
 	// Loads the rules file, creating it when it does not exist. When DefaultRuleConstructs() differs
@@ -52,12 +53,16 @@ namespace ClipsEngine
 	// every fact whose relation is 'relation', asserts 'fact' (none when empty) and runs the rules.
 	// The fact is asserted again after every reload or reset.
 	void SetStateFact(const std::wstring& relation, const std::wstring& fact);
-	// A phrase from the speech recognizer: asserts (speech-heard "words") with the text in
-	// lowercase and without punctuation, then runs the rules.
+	// A phrase from the speech recognizer. Phrases that do not start with the wake word (WakeWord.h, e.g.
+	// "OBS start recording") are ignored; otherwise asserts (speech-heard "words") with the wake word removed,
+	// the text in lowercase and without punctuation, then runs the rules.
 	void Heard(const std::wstring& text);
 	// Handler for the CLIPS function (obs-request "RequestType" ["{json requestData}"]).
 	// jsonData is "" when the rule gave none. Return false when the request was not sent.
 	void SetObsRequestHandler(std::function<bool(const std::string& requestType, const std::string& jsonData)> handler);
+	// Called now and whenever they change with the phrases of every (speech-command (phrase ...)) fact in
+	// working memory, normalized like Heard, so the speech recognizer can listen for them as commands.
+	void SetCommandPhrasesHandler(std::function<void(const std::vector<std::wstring>& phrases)> handler);
 
 	// Engine state, facts and recent engine messages, for the rules editor.
 	std::wstring LiveView();
