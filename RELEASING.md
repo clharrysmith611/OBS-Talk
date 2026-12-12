@@ -37,7 +37,7 @@ the installer itself changes (its version is in `OBS-Talk Installer/InstallerVer
   `OBS-Talk Uninstall.exe`, in the install folder. The uninstaller keeps settings, rules and logs
   unless the user chooses to delete them. `OBS-Talk Uninstall.exe /quiet` uninstalls silently;
 - offers to start OBS-Talk when it finishes. Running it again repairs, updates or moves an
-  existing install.
+  existing install, or removes it with the **Uninstall** button.
 
 It logs to `%TEMP%\OBS-Talk Installer.log`.
 

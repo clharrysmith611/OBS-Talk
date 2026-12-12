@@ -65,6 +65,8 @@ BEGIN
 	// Button bar
 	CONTROL         "",IDC_SEPARATOR,"Static",SS_ETCHEDHORZ,0,176,340,1
 	LTEXT           "",IDC_FOOTER,8,186,150,8,SS_NOPREFIX | WS_DISABLED
+	// Shown on the options page only when OBS-Talk is already installed.
+	PUSHBUTTON      "&Uninstall",IDC_OPT_UNINSTALL,168,184,52,14,WS_GROUP | NOT WS_VISIBLE
 	DEFPUSHBUTTON   "&Install",IDOK,224,184,52,14,WS_GROUP
 	PUSHBUTTON      "Cancel",IDCANCEL,280,184,52,14
 END

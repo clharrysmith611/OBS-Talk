@@ -1,6 +1,7 @@
 // InstallerApp.cpp : OBS-Talk Installer - downloads the latest OBS-Talk release from GitHub and installs it.
 //
-// OBS-Talk-Installer.exe                       Installer window: options -> progress -> finish.
+// OBS-Talk-Installer.exe                       Installer window: options -> progress -> finish. When
+//                                              OBS-Talk is already installed it also offers Uninstall.
 // "OBS-Talk Uninstall.exe" /uninstall [/quiet]  Uninstaller (a copy of this program in the install folder,
 //                                              registered in Settings > Apps; see Setup.h).
 // Exit codes: 0 success, ERROR_CANCELLED (1223) cancelled, anything else a failure.
@@ -250,6 +251,7 @@ namespace
 		ShowControls(kOptionsControls, ARRAYSIZE(kOptionsControls), page == Page::Options);
 		ShowControls(kProgressControls, ARRAYSIZE(kProgressControls), page == Page::Progress);
 		ShowControls(kFinishControls, ARRAYSIZE(kFinishControls), page == Page::Finish);
+		ShowWindow(GetDlgItem(g.dlg, IDC_OPT_UNINSTALL), page == Page::Options && g.existing.found ? SW_SHOW : SW_HIDE);
 
 		HWND ok = GetDlgItem(g.dlg, IDOK);
 		HWND cancel = GetDlgItem(g.dlg, IDCANCEL);
@@ -700,6 +702,16 @@ namespace
 		StartReleaseCheck();
 	}
 
+	int RunUninstall(bool quiet, HWND owner = nullptr);
+
+	// Uninstall button on the options page; closes the installer once OBS-Talk has been removed.
+	void UninstallFromInstaller()
+	{
+		LOG_INFO(L"User clicked Uninstall");
+		if (RunUninstall(false, g.dlg) == 0)
+			EndDialog(g.dlg, 0);
+	}
+
 	INT_PTR CALLBACK DialogProc(HWND dlg, UINT msg, WPARAM wParam, LPARAM lParam)
 	{
 		switch (msg)
@@ -736,6 +748,10 @@ namespace
 				return TRUE;
 			case IDC_OPT_BROWSE:
 				BrowseForFolder();
+				return TRUE;
+			case IDC_OPT_UNINSTALL:
+				if (g.page == Page::Options && g.existing.found)
+					UninstallFromInstaller();
 				return TRUE;
 			case IDC_OPT_DESKTOP:
 			case IDC_OPT_STARTMENU:
@@ -829,7 +845,8 @@ namespace
 
 	// ---- Uninstall ---------------------------------------------------------------------------------
 
-	int RunUninstall(bool quiet)
+	// 'owner' is the installer window when started from its Uninstall button, otherwise nullptr.
+	int RunUninstall(bool quiet, HWND owner)
 	{
 		const Setup::ExistingInstall existing = Setup::FindExistingInstall();
 		const std::wstring self = Setup::SelfPath();
@@ -846,7 +863,7 @@ namespace
 		BOOL removeData = FALSE;
 		if (!quiet)
 		{
-			const int answer = Ask(nullptr, TD_WARNING_ICON, L"Uninstall OBS-Talk?",
+			const int answer = Ask(owner, TD_WARNING_ICON, L"Uninstall OBS-Talk?",
 				L"OBS-Talk will be removed from:\n" + folder, TDCBF_YES_BUTTON | TDCBF_NO_BUTTON, IDNO,
 				L"Also delete my OBS-Talk settings, rules and logs", &removeData);
 			if (answer != IDYES)
@@ -863,7 +880,7 @@ namespace
 				LOG_ERROR(L"Cannot uninstall quietly while OBS-Talk is running");
 				return ERROR_SHARING_VIOLATION;
 			}
-			if (Ask(nullptr, TD_WARNING_ICON, L"Close OBS-Talk to continue", L"OBS-Talk is running. Close it, then click Retry.",
+			if (Ask(owner, TD_WARNING_ICON, L"Close OBS-Talk to continue", L"OBS-Talk is running. Close it, then click Retry.",
 				TDCBF_RETRY_BUTTON | TDCBF_CANCEL_BUTTON, IDRETRY) != IDRETRY)
 			{
 				LOG_INFO(L"User cancelled the uninstall while OBS-Talk was running");
@@ -876,7 +893,7 @@ namespace
 			Setup::DeleteSelfAfterExit(folder);
 		LOG_INFO(L"OBS-Talk uninstalled");
 		if (!quiet)
-			Ask(nullptr, TD_INFORMATION_ICON, L"OBS-Talk has been uninstalled", L"", TDCBF_OK_BUTTON);
+			Ask(owner, TD_INFORMATION_ICON, L"OBS-Talk has been uninstalled", L"", TDCBF_OK_BUTTON);
 		return 0;
 	}
 }
