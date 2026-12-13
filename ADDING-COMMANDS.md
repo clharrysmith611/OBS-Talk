@@ -57,6 +57,7 @@ new mishearing there (normalized: lowercase, single spaces). `speech-command` ph
 | `(switch-scene "Scene")` | Switches OBS to that scene (`SetCurrentProgramScene`); asserted by `speech-to-scene-switch` or by any rule / the console. |
 | `(obs-request "Type")` | Sends an obs-websocket v5 request; returns TRUE when sent, FALSE when not connected. |
 | `(obs-request "Type" "{json}")` | Same, with `requestData` as a JSON object string, e.g. `"{\"sceneName\":\"Game\"}"`. |
+| `(app-action "show-main-window")` | Runs an OBS-Talk action (not an OBS request). `show-main-window` restores the main window, brings it to the front and focuses it. Returns TRUE when accepted, FALSE for an unknown action. |
 | `(printout t "text" crlf)` | Shows as an `Output:` line in the CLIPS Rules window live view (and in the log). |
 
 Request names and their `requestData`:
@@ -73,6 +74,7 @@ https://github.com/obsproject/obs-websocket/blob/master/docs/generated/protocol.
 | Command phrases for the recognizer's grammar | `NotifyCommandPhrases()` in `OBS-Talk\ClipsEngine.cpp` (`speech-command` and `scene-switch-phrase` phrases) -> `SpeechRecognizer::LoadCommandGrammar` |
 | Wake word and its accepted variants | `WakeWord::Variants()` / `WakeWord::Strip()` in `OBS-Talk\WakeWord.h` |
 | `obs-request` handler (JSON parse, send) | `WM_CREATE` and `SendObsRequest()` in `OBS-Talk\OBS-Talk.cpp` |
+| `app-action` CLIPS function (OBS-Talk actions, e.g. `show-main-window`) | `OtAppAction` / `ot_set_action_handler` in `OBS-Talk\clips\obstalk_bridge.c` -> `ClipsEngine::SetAppActionHandler` -> the handler in `WM_CREATE` in `OBS-Talk\OBS-Talk.cpp`, which posts `WM_APP_SHOW_MAIN_WINDOW` so `BringMainWindowToFront()` runs outside the CLIPS run. Add a new action name there (and post a message for any UI work) |
 | "Are you sure?" before stopping recording / streaming | `OutputStoppedBy()`, `ConfirmStop()` and `WM_APP_CONFIRM_STOP` in `OBS-Talk\OBS-Talk.cpp`: every `StopRecord` / `StopStream` (and `ToggleRecord` / `ToggleStream` while on) from any rule, the console or the record button waits for Yes; the `obs-request` returns TRUE while it waits. A new request that stops an output should be added to `OutputStoppedBy()` |
 | State facts from OBS (`obs-recording`, `obs-streaming`, `obs-current-scene`) | `WM_APP_OBS_RECORDING`, `WM_APP_OBS_STREAMING`, `WM_APP_OBS_CURRENT_SCENE` and `UpdateConnectionUi` in `OBS-Talk\OBS-Talk.cpp` |
 | OBS events received | `ObsWebSocket::HandleMessage` in `OBS-Talk\ObsWebSocket.cpp` (subscribed: `EventSubscriptionConfig`, `EventSubscriptionScenes`, `EventSubscriptionOutputs`; scene and scene collection changes ask for the scene list again) |
@@ -267,6 +269,7 @@ Say the wake word first, e.g. "OBS start recording".
 | `stop-streaming` | stop streaming, stop the stream, stop stream, stop streaming now, end streaming, end the stream, end stream, finish streaming, turn off streaming, turn off the stream, turn streaming off | `StopStream` after the user confirms (says "OBS is not streaming" when off) |
 | `toggle-streaming` | toggle streaming, toggle the stream, toggle stream | `ToggleStream` (confirmed and sent as `StopStream` when on) |
 | `switch-scene` | any `scene-switch-prefix` followed by a spoken scene name: switch to, switch to the, switch to scene, switch scene to, change to, change to the, change scene to, go to, go to the, go to scene, cut to, cut to the, show, show scene; e.g. "switch to game" | `SetCurrentProgramScene` with `{"sceneName": ...}` (says "OBS is already showing scene ..." when it is the current scene) |
+| `talk` | talk, talk to me, foreground, to the foreground, bring to foreground, bring to the foreground, bring to front, bring to the front, bring forward, come to the front, come forward, on top, bring to top, bring to the top, show yourself, show window, show the window, show main window, show the main window, open window, open the window, restore window, restore the window, pop up, wake up | none: `(app-action "show-main-window")` restores the OBS-Talk main window, brings it to the front and focuses it (flashes the taskbar button when Windows refuses) |
 
-Keep this table and the Recording, Streaming and Scene Commands topics in the Help window (`kTopics` in
+Keep this table and the Recording, Streaming, Scene and Window Commands topics in the Help window (`kTopics` in
 `OBS-Talk\HelpWindow.cpp`) up to date when you add or change commands.

@@ -43,6 +43,7 @@
 #define WM_APP_OBS_REQUEST_DONE     (WM_APP + 9)    // wParam = succeeded (0/1); lParam is a heap-allocated std::string (requestId)
 // WM_APP + 10 is Updater::WM_APP_UPDATE_CHECKED.
 #define WM_APP_CONFIRM_STOP         (WM_APP + 11)   // lParam is a heap-allocated PendingStop; posted so the question is asked outside the CLIPS run
+#define WM_APP_SHOW_MAIN_WINDOW     (WM_APP + 12)   // no payload; posted by (app-action "show-main-window") so it runs outside the CLIPS run
 
 constexpr UINT_PTR ObsStatusTimer = 1;
 
@@ -163,6 +164,65 @@ static void ConfirmStop(const PendingStop& stop)
     {
         LOG_WARN(L"Cannot stop " + what + L": not connected to OBS");
         StatusWindow::AddEvent(L"OBS", L"Cannot stop " + what + L": not connected to OBS");
+    }
+}
+
+// Restores the main window (when minimized or hidden), brings it to the front and gives it the keyboard focus, for
+// the "talk" speech command. Windows only lets the app the user is using change the foreground window, so when the
+// plain request is refused this sends an empty mouse input (making OBS-Talk the app that received the last input)
+// and then joins the foreground window's input queue. When all of that fails, the taskbar button flashes instead.
+static void BringMainWindowToFront(HWND hWnd)
+{
+    LOG_INFO(L"Bringing the main window to the front");
+    if (IsIconic(hWnd))
+        ShowWindow(hWnd, SW_RESTORE);
+    else if (!IsWindowVisible(hWnd))
+        ShowWindow(hWnd, SW_SHOW);
+
+    bool front = SetForegroundWindow(hWnd) && GetForegroundWindow() == hWnd;
+    if (!front)
+    {
+        LOG_DEBUG(L"SetForegroundWindow was refused; retrying after an empty mouse input");
+        INPUT input = {};
+        input.type = INPUT_MOUSE;
+        if (SendInput(1, &input, sizeof(input)) != 1)
+            LOG_DEBUG(L"SendInput failed: " + Logger::Win32Error(GetLastError()));
+        front = SetForegroundWindow(hWnd) && GetForegroundWindow() == hWnd;
+    }
+    if (!front)
+    {
+        const HWND foreground = GetForegroundWindow();
+        const DWORD foregroundThread = foreground ? GetWindowThreadProcessId(foreground, nullptr) : 0;
+        const DWORD thisThread = GetCurrentThreadId();
+        LOG_DEBUG(L"SetForegroundWindow was refused again; retrying attached to the foreground window's input");
+        if (foregroundThread && foregroundThread != thisThread && AttachThreadInput(thisThread, foregroundThread, TRUE))
+        {
+            BringWindowToTop(hWnd);
+            SetForegroundWindow(hWnd);
+            SetActiveWindow(hWnd);
+            AttachThreadInput(thisThread, foregroundThread, FALSE);
+        }
+        front = GetForegroundWindow() == hWnd;
+    }
+    BringWindowToTop(hWnd);
+
+    // Keep the focus on a control the user already chose in the main window; otherwise give it to the window itself.
+    GUITHREADINFO gti = { sizeof(gti) };
+    const HWND focus = GetGUIThreadInfo(GetCurrentThreadId(), &gti) ? gti.hwndFocus : nullptr;
+    if (front && focus != hWnd && !(focus && IsChild(hWnd, focus)))
+        SetFocus(hWnd);
+
+    if (front)
+    {
+        LOG_INFO(L"The main window is in the foreground with the focus");
+        StatusWindow::AddEvent(L"Window", L"Main window brought to the front");
+    }
+    else
+    {
+        LOG_WARN(L"Windows did not let OBS-Talk take the foreground; flashing the taskbar button instead");
+        StatusWindow::AddEvent(L"Window", L"Windows did not let OBS-Talk come to the front; flashing its taskbar button");
+        FLASHWINFO flash = { sizeof(flash), hWnd, FLASHW_ALL | FLASHW_TIMERNOFG, 0, 0 };
+        FlashWindowEx(&flash);
     }
 }
 
@@ -411,6 +471,22 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
             return true;
         });
 
+        // CLIPS rules run OBS-Talk actions with (app-action "name"); the work is posted so it runs after the CLIPS run.
+        ClipsEngine::SetAppActionHandler([hWnd](const std::string& action)
+        {
+            if (action != "show-main-window")
+            {
+                LOG_WARN("Unknown app-action \"" + action + "\"");
+                return false;
+            }
+            if (!PostMessageW(hWnd, WM_APP_SHOW_MAIN_WINDOW, 0, 0))
+            {
+                LOG_ERROR(L"Posting show-main-window to the main window failed: " + Logger::Win32Error(GetLastError()));
+                return false;
+            }
+            return true;
+        });
+
         // Speech commands: each recognized phrase goes to the CLIPS rules (ClipsEngine::Heard).
         g_speech.OnRecognized = [hWnd](const std::wstring& text)
         {
@@ -459,6 +535,9 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
             std::unique_ptr<PendingStop> stop(reinterpret_cast<PendingStop*>(lParam));
             ConfirmStop(*stop);
         }
+        break;
+    case WM_APP_SHOW_MAIN_WINDOW:
+        BringMainWindowToFront(hWnd);
         break;
     case WM_APP_OBS_SCENES:
         {

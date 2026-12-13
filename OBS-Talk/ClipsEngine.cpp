@@ -40,6 +40,7 @@ namespace
 	std::deque<LogLine> g_log;                          // recent engine messages for the live view
 	std::map<std::wstring, std::vector<std::wstring>> g_stateFacts;  // relation -> facts kept by SetStateFacts
 	std::function<bool(const std::string&, const std::string&)> g_obsRequest;
+	std::function<bool(const std::string&)> g_appAction;
 	std::function<void(const std::vector<std::wstring>&)> g_onCommandPhrases;
 	std::vector<std::wstring> g_commandPhrases;         // last phrases sent to g_onCommandPhrases
 
@@ -182,6 +183,33 @@ namespace
 		}
 		StatusWindow::AddEvent(L"CLIPS out", call + (sent ? L" -> sent to OBS" : L" -> not sent"));
 		return sent ? 1 : 0;
+	}
+
+	// (app-action "name") from a rule; see SetAppActionHandler.
+	int AppAction(void*, const char* action)
+	{
+		const std::string name = action ? action : "";
+		LOG_INFO("Rule requested the OBS-Talk action " + name);
+		const std::wstring call = L"(app-action \"" + FromUtf8(name) + L"\")";
+		if (!g_appAction)
+		{
+			LOG_WARN("app-action " + name + " ignored: no action handler");
+			StatusWindow::AddEvent(L"CLIPS out", call + L" ignored: no action handler");
+			return 0;
+		}
+		bool done = false;
+		try
+		{
+			done = g_appAction(name);
+		}
+		catch (const std::exception& e)
+		{
+			LOG_ERROR("app-action " + name + " failed: " + e.what());
+			StatusWindow::AddEvent(L"CLIPS out", call + L" failed: " + FromUtf8(e.what()));
+			return 0;
+		}
+		StatusWindow::AddEvent(L"CLIPS out", call + (done ? L" -> done" : L" -> not done"));
+		return done ? 1 : 0;
 	}
 
 	// Retracts every fact of the relation and asserts 'facts'; false when an assert failed.
@@ -432,7 +460,7 @@ std::wstring DefaultRulesText()
 		L"; Add deftemplate, deffacts, deffunction and defrule constructs below.\n"
 		L"; Text after a semicolon is a comment.\n"
 		L";\n"
-		L"; The default speech commands, recording, streaming and scene rules are at the end of this file.\n"
+		L"; The default speech commands, recording, streaming, scene and window rules are at the end of this file.\n"
 		L"\n"
 		L"; ============================================================================\n"
 		L"; INSTRUCTIONS FOR AN AI ASSISTANT WRITING RULES FOR THIS FILE\n"
@@ -465,6 +493,9 @@ std::wstring DefaultRulesText()
 		L";   such as \"StartRecord\". Pass requestData as a JSON string:\n"
 		L";   (obs-request \"SetCurrentProgramScene\" \"{\\\"sceneName\\\":\\\"Game\\\"}\")\n"
 		L";   It returns TRUE when sent and FALSE when OBS is not connected.\n"
+		L"; - (app-action \"show-main-window\") restores the OBS-Talk main window,\n"
+		L";   brings it to the front and gives it the keyboard focus. It returns\n"
+		L";   TRUE when OBS-Talk accepted the action and FALSE for an unknown one.\n"
 		L"; - Speech commands: add (speech-command (phrase \"words\") (command name))\n"
 		L";   facts in a new deffacts, and a defrule that matches ?c <- (command name),\n"
 		L";   retracts ?c and does the work. See the SPEECH COMMANDS section below.\n"
@@ -777,13 +808,55 @@ std::wstring DefaultRuleConstructs()
 		L"   (obs-current-scene ?scene)\n"
 		L"   =>\n"
 		L"   (retract ?s)\n"
-		L"   (printout t \"OBS is already showing scene \" ?scene crlf))\n";
+		L"   (printout t \"OBS is already showing scene \" ?scene crlf))\n"
+		L"\n"
+		L"; ============================================================================\n"
+		L"; OBS-TALK WINDOW\n"
+		L"; ============================================================================\n"
+		L"\n"
+		L"; Spoken phrases that bring the OBS-Talk main window to the front.\n"
+		L"(deffacts window-speech-commands \"Spoken phrases that restore the OBS-Talk main window and bring it to the front.\"\n"
+		L"   (speech-command (phrase \"talk\") (command talk))\n"
+		L"   (speech-command (phrase \"talk to me\") (command talk))\n"
+		L"   (speech-command (phrase \"foreground\") (command talk))\n"
+		L"   (speech-command (phrase \"to the foreground\") (command talk))\n"
+		L"   (speech-command (phrase \"bring to foreground\") (command talk))\n"
+		L"   (speech-command (phrase \"bring to the foreground\") (command talk))\n"
+		L"   (speech-command (phrase \"bring to front\") (command talk))\n"
+		L"   (speech-command (phrase \"bring to the front\") (command talk))\n"
+		L"   (speech-command (phrase \"bring forward\") (command talk))\n"
+		L"   (speech-command (phrase \"come to the front\") (command talk))\n"
+		L"   (speech-command (phrase \"come forward\") (command talk))\n"
+		L"   (speech-command (phrase \"on top\") (command talk))\n"
+		L"   (speech-command (phrase \"bring to top\") (command talk))\n"
+		L"   (speech-command (phrase \"bring to the top\") (command talk))\n"
+		L"   (speech-command (phrase \"show yourself\") (command talk))\n"
+		L"   (speech-command (phrase \"show window\") (command talk))\n"
+		L"   (speech-command (phrase \"show the window\") (command talk))\n"
+		L"   (speech-command (phrase \"show main window\") (command talk))\n"
+		L"   (speech-command (phrase \"show the main window\") (command talk))\n"
+		L"   (speech-command (phrase \"open window\") (command talk))\n"
+		L"   (speech-command (phrase \"open the window\") (command talk))\n"
+		L"   (speech-command (phrase \"restore window\") (command talk))\n"
+		L"   (speech-command (phrase \"restore the window\") (command talk))\n"
+		L"   (speech-command (phrase \"pop up\") (command talk))\n"
+		L"   (speech-command (phrase \"wake up\") (command talk)))\n"
+		L"\n"
+		L"; Restores the OBS-Talk main window, brings it to the front and gives it the focus.\n"
+		L"(defrule talk \"Restores the OBS-Talk main window, brings it to the front and gives it the keyboard focus.\"\n"
+		L"   ?c <- (command talk)\n"
+		L"   =>\n"
+		L"   (retract ?c)\n"
+		L"   (if (app-action \"show-main-window\")\n"
+		L"      then (printout t \"Bringing OBS-Talk to the front\" crlf)\n"
+		L"      else (printout t \"Cannot bring OBS-Talk to the front\" crlf)))\n";
 }
 
 void Initialize()
 {
 	LOG_INFO(L"Starting CLIPS " + FromUtf8(ot_version()));
 	ot_set_request_handler(ObsRequest, nullptr);
+	ot_set_action_handler(AppAction, nullptr);
 	const bool existed = GetFileAttributesW(RulesPath().c_str()) != INVALID_FILE_ATTRIBUTES;
 	std::wstring err;
 	Reload(err);
@@ -1031,6 +1104,11 @@ void Heard(const std::wstring& text)
 void SetObsRequestHandler(std::function<bool(const std::string& requestType, const std::string& jsonData)> handler)
 {
 	g_obsRequest = std::move(handler);
+}
+
+void SetAppActionHandler(std::function<bool(const std::string& action)> handler)
+{
+	g_appAction = std::move(handler);
 }
 
 void SetCommandPhrasesHandler(std::function<void(const std::vector<std::wstring>& phrases)> handler)

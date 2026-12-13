@@ -61,6 +61,7 @@ OBS-Talk lets you control OBS Studio with your voice. Say **"OBS start recording
 ## What you can do
 - Start, stop and toggle recording and streaming by voice. See [[Recording Commands]] and [[Streaming Commands]].
 - Switch OBS scenes by saying their names. See [[Scene Commands]] and [[Name Scenes]].
+- Bring the OBS-Talk window to the front by saying **"OBS talk"**. See [[Window Commands]].
 - Add your own voice commands for almost anything OBS can do by editing simple rules. See [[Adding Your Own Voice Command]].
 - See a short confirmation on screen when a command works. See [[Command Toasts]].
 - Watch exactly what OBS-Talk hears and does. See [[Status Window]].
@@ -253,6 +254,7 @@ Every command is the wake word **"OBS"** followed by a phrase, for example **"OB
 - [[Recording Commands]]: start, stop and toggle recording.
 - [[Streaming Commands]]: start, stop and toggle streaming.
 - [[Scene Commands]]: switch to a scene by name.
+- [[Window Commands]]: bring the OBS-Talk window to the front.
 - [[Your Speech Commands Right Now]]: every phrase your current rules listen for, read live from the rules engine.
 - [[Tips for Reliable Recognition]]: get better results.
 Capital letters and punctuation do not matter, but every word of the phrase must match. The phrases are rules you can change or add to; see [[Adding Your Own Voice Command]] and [[Changing What a Command Does]].
@@ -375,6 +377,44 @@ Say **"OBS"**, a starting word, then a spoken scene name. For example, **"OBS sw
 > **Tip:** [[Your Speech Commands Right Now]] lists every scene and spoken name OBS-Talk is listening for at the moment.
 )HELP", nullptr },
 
+	{ 1, L"Window Commands", LR"HELP(
+Say **"OBS"** and then one of these phrases.
+## Bring OBS-Talk to the front (talk)
+Restores the OBS-Talk [[Main Window]] if it is minimized, brings it in front of the other windows and gives it the keyboard focus, so you can use it right away. This works whether or not OBS is connected; nothing is sent to OBS.
+- talk
+- talk to me
+- foreground
+- to the foreground
+- bring to foreground
+- bring to the foreground
+- bring to front
+- bring to the front
+- bring forward
+- come to the front
+- come forward
+- on top
+- bring to top
+- bring to the top
+- show yourself
+- show window
+- show the window
+- show main window
+- show the main window
+- open window
+- open the window
+- restore window
+- restore the window
+- pop up
+- wake up
+## Messages
+- "Bringing OBS-Talk to the front": the window is being restored and brought forward.
+- "Cannot bring OBS-Talk to the front": OBS-Talk could not start the action (the log has the reason).
+## Notes
+- Windows sometimes does not let a program in the background take over the screen. When that happens, the OBS-Talk button on the taskbar flashes instead; click it to open the window. The [[Status Window]] shows what happened in its Activity list (source **Window**).
+- The window does not stay on top: it is brought forward once, like clicking it.
+- If a scene's spoken name is one of these words (for example a scene named "window"), saying "OBS show window" runs this command, not the scene switch. Give that scene another name in [[Name Scenes]].
+)HELP", nullptr },
+
 	{ 1, L"Your Speech Commands Right Now", LR"HELP(
 This list is read from the running rules engine each time you open this topic, so it includes your own commands and the spoken names of your scenes. Say **"OBS"** first.
 )HELP", &LiveCommandList },
@@ -409,6 +449,7 @@ The main window opens when OBS-Talk starts. Closing it exits OBS-Talk.
 - **Start Recording** / **Stop Recording** starts or stops recording in OBS directly, without speech or rules. **Stop Recording** asks you to confirm first (see [[Confirming a Stop]]). It is disabled while OBS is not connected. It does not show a toast.
 - **CLIPS Rules...** opens the [[CLIPS Rules Window]].
 - The **status bar** at the bottom shows the connection to OBS: what OBS-Talk is doing, or why it cannot connect. See [[Connection Messages]].
+- Say **"OBS talk"** (or "OBS on top", "OBS bring to the foreground" and more) to restore this window and bring it to the front. See [[Window Commands]].
 > **Note:** Once OBS-Talk has connected, it closes by itself when you close OBS (the status bar says **OBS closed. Closing OBS-Talk...**).
 See [[Menu Reference]] for the menus.
 )HELP", nullptr },
@@ -619,12 +660,14 @@ See [[Facts and Functions Reference]] for what OBS-Talk provides, and the CLIPS 
 	(obs-request "SetCurrentProgramScene" "{\"sceneName\":\"Game\"}")
 
 - `(obs-json-string ?text)` (in the default rules) returns `?text` as a JSON string in double quotes, with quotes and backslashes escaped, for building request data from a variable.
+- `(app-action "show-main-window")` restores the OBS-Talk main window, brings it to the front and gives it the keyboard focus. Returns TRUE when OBS-Talk accepted the action and FALSE for an unknown action. See [[Window Commands]].
 The requests and their data are listed in the obs-websocket protocol: https://github.com/obsproject/obs-websocket/blob/master/docs/generated/protocol.md
 ## Built-in rules
 - Speech: `speech-to-command`, `speech-not-a-command`, `command-not-handled`.
 - Recording: `start-recording`, `start-recording-already-on`, `stop-recording`, `stop-recording-already-off`, `toggle-recording`.
 - Streaming: `start-streaming`, `start-streaming-already-on`, `stop-streaming`, `stop-streaming-already-off`, `toggle-streaming`.
 - Scenes: `make-scene-switch-phrases`, `speech-to-scene-switch`, `switch-scene`, `switch-scene-already-current`.
+- Window: `talk` (phrases in the deffacts `window-speech-commands`).
 )HELP", nullptr },
 
 	{ 1, L"Default Rules and Updates", LR"HELP(
@@ -914,7 +957,7 @@ Inside a line: `**bold**`, a pair of backquotes for code, `[[Topic Title]]` or `
 			const auto groups = Group(rows);
 			for (const auto& [command, phrases] : groups)
 				m += L"- **" + Escape(command) + L"**: " + QuotedList(phrases) + L"\n";
-			m += L"Commands with their own rules are described in [[Recording Commands]] and [[Streaming Commands]]; the others come from your own rules.\n";
+			m += L"Commands with their own rules are described in [[Recording Commands]], [[Streaming Commands]] and [[Window Commands]]; the others come from your own rules.\n";
 		}
 
 		m += L"## Scenes\n";

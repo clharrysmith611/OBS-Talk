@@ -13,6 +13,11 @@ typedef int (*ot_request_fn)(void *ctx, const char *requestType, const char *jso
 /* Handler for the CLIPS function (obs-request "Type" ["{json}"]) in every
    environment. Without a handler, obs-request returns FALSE. */
 void  ot_set_request_handler(ot_request_fn fn, void *ctx);
+/* Runs an OBS-Talk action such as "show-main-window". Returns 0 when it was not done. */
+typedef int (*ot_action_fn)(void *ctx, const char *action);
+/* Handler for the CLIPS function (app-action "name") in every environment.
+   Without a handler, app-action returns FALSE. */
+void  ot_set_action_handler(ot_action_fn fn, void *ctx);
 /* CLIPS version, e.g. "6.4.2". */
 const char *ot_version(void);
 /* Creates an environment. Error and warning text goes to errFn; text the

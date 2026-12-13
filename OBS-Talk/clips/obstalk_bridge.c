@@ -44,6 +44,25 @@ static void OtObsRequest(Environment *env, UDFContext *context, UDFValue *return
    returnValue->lexemeValue = CreateBoolean(env, sent);
 }
 
+static ot_action_fn g_otActionFn = NULL;
+static void *g_otActionCtx = NULL;
+
+void ot_set_action_handler(ot_action_fn fn, void *ctx)
+{
+   g_otActionFn = fn;
+   g_otActionCtx = ctx;
+}
+
+/* (app-action "name") -> TRUE when OBS-Talk accepted the action. */
+static void OtAppAction(Environment *env, UDFContext *context, UDFValue *returnValue)
+{
+   UDFValue action;
+   bool done;
+   if (! UDFFirstArgument(context, LEXEME_BITS, &action)) return;
+   done = g_otActionFn && g_otActionFn(g_otActionCtx, action.lexemeValue->contents) != 0;
+   returnValue->lexemeValue = CreateBoolean(env, done);
+}
+
 static bool OtErrQuery(Environment *env, const char *name, void *ctx)
 {
    OtContext *c = (OtContext *) ctx;
@@ -86,6 +105,7 @@ void *ot_create(ot_text_fn errFn, void *errCtx, ot_text_fn outFn, void *outCtx)
    for (i = 0; kOtBlocked[i]; i++)
 	  RemoveUDF(env, kOtBlocked[i]);
    AddUDF(env, "obs-request", "b", 1, 2, ";sy;s", OtObsRequest, "OtObsRequest", NULL);
+   AddUDF(env, "app-action", "b", 1, 1, "sy", OtAppAction, "OtAppAction", NULL);
    return env;
 }
 

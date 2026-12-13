@@ -17,7 +17,7 @@ namespace ClipsEngine
 	std::wstring ConfigPath();
 	// Text written to a new rules file: the instructions comment followed by DefaultRuleConstructs().
 	std::wstring DefaultRulesText();
-	// The default constructs only (speech commands, recording, streaming and scene rules), for Merge Defaults.
+	// The default constructs only (speech commands, recording, streaming, scene and window rules), for Merge Defaults.
 	std::wstring DefaultRuleConstructs();
 
 	// Loads the rules file, creating it when it does not exist. When DefaultRuleConstructs() differs
@@ -67,6 +67,9 @@ namespace ClipsEngine
 	// Handler for the CLIPS function (obs-request "RequestType" ["{json requestData}"]).
 	// jsonData is "" when the rule gave none. Return false when the request was not sent.
 	void SetObsRequestHandler(std::function<bool(const std::string& requestType, const std::string& jsonData)> handler);
+	// Handler for the CLIPS function (app-action "name"), which runs an OBS-Talk action such as
+	// "show-main-window". Return false when the action is unknown or could not be started.
+	void SetAppActionHandler(std::function<bool(const std::string& action)> handler);
 	// Called now and whenever they change with the phrases of every (speech-command (phrase ...)) and
 	// (scene-switch-phrase (phrase ...)) fact in working memory, normalized like Heard, so the speech recognizer
 	// can listen for them as commands.
