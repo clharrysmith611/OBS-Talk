@@ -22,6 +22,8 @@
 #include <commctrl.h>
 #include <map>
 #include <memory>
+#include <optional>
+#include <set>
 #include <string>
 
 #pragma comment(lib, "comctl32.lib")
@@ -39,6 +41,8 @@
 #define WM_APP_OBS_SCENES           (WM_APP + 7)    // lParam is a heap-allocated std::vector<ObsWebSocket::SceneInfo>
 #define WM_APP_OBS_CURRENT_SCENE    (WM_APP + 8)    // lParam is a heap-allocated std::wstring (the program scene name)
 #define WM_APP_OBS_REQUEST_DONE     (WM_APP + 9)    // wParam = succeeded (0/1); lParam is a heap-allocated std::string (requestId)
+// WM_APP + 10 is Updater::WM_APP_UPDATE_CHECKED.
+#define WM_APP_CONFIRM_STOP         (WM_APP + 11)   // lParam is a heap-allocated PendingStop; posted so the question is asked outside the CLIPS run
 
 constexpr UINT_PTR ObsStatusTimer = 1;
 
@@ -54,6 +58,20 @@ SpeechRecognizer g_speech;
 std::atomic<bool> g_closing{ false };
 // Toast text for each obs-request sent by a CLIPS rule while toasts are on, by requestId; shown when OBS reports success.
 std::map<std::string, std::wstring> g_pendingToasts;
+// Whether OBS is recording / streaming; empty while not connected or not yet reported.
+std::optional<bool> g_recordingActive;
+std::optional<bool> g_streamingActive;
+// Outputs ("record", "stream") whose stop is waiting for the user's Yes/No, so a repeated stop does not ask twice.
+std::set<std::string> g_stopsAwaitingConfirm;
+
+// A stop of recording or streaming waiting for the user to confirm it.
+struct PendingStop
+{
+    std::string output;         // "record" or "stream"
+    std::string requestType;    // the request that asked for it, e.g. "StopRecord" or "ToggleRecord"
+    std::wstring source;        // shown after the request in the Status window, e.g. L" from the recording button"
+    bool toast = false;         // show a toast when OBS reports the stop worked (requests from the CLIPS rules)
+};
 
 // Forward declarations of functions included in this code module:
 ATOM                MyRegisterClass(HINSTANCE hInstance);
@@ -73,6 +91,79 @@ static std::wstring Utf8ToWide(const std::string& s)
     std::wstring w(n, L'\0');
     MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), w.data(), n);
     return w;
+}
+
+// Sends an OBS request (jsonData: requestData as a JSON object string, or empty) and shows it in the Status window.
+// When toast is true and toasts are on, a toast is shown once OBS reports success. Returns whether it was sent.
+static bool SendObsRequest(const std::string& requestType, const std::string& jsonData, const std::wstring& source, bool toast)
+{
+    const std::wstring request = Utf8ToWide(requestType) + (jsonData.empty() ? L"" : L" " + Utf8ToWide(jsonData)) + source;
+    nlohmann::json data = nullptr;
+    if (!jsonData.empty())
+    {
+        data = nlohmann::json::parse(jsonData, nullptr, false);
+        if (!data.is_object())
+        {
+            LOG_WARN("obs-request " + requestType + " not sent: requestData is not a JSON object: " + jsonData);
+            StatusWindow::SetValue(L"OBS", L"Last request", request + L" (not sent: requestData is not a JSON object)", true);
+            return false;
+        }
+    }
+    std::string requestId;
+    const bool sent = g_obs.SendRequest(requestType, data, &requestId);
+    StatusWindow::SetValue(L"OBS", L"Last request", request + (sent ? L" (sent)" : L" (not sent: not connected)"), true);
+    if (sent && toast && Toast::IsEnabled())
+        g_pendingToasts[requestId] = Toast::CommandText(requestType, jsonData);
+    return sent;
+}
+
+// The output ("record" or "stream") a request would stop, or nullptr when it stops nothing. Toggles stop only while
+// the output is known to be on.
+static const char* OutputStoppedBy(const std::string& requestType)
+{
+    if (requestType == "StopRecord" || (requestType == "ToggleRecord" && g_recordingActive.value_or(false)))
+        return "record";
+    if (requestType == "StopStream" || (requestType == "ToggleStream" && g_streamingActive.value_or(false)))
+        return "stream";
+    return nullptr;
+}
+
+// Asks "Are you sure?" before stopping recording or streaming, so a misheard command or a stray click does not
+// stop it. Must run on the UI thread outside a CLIPS run (the message box runs a message loop).
+static void ConfirmStop(const PendingStop& stop)
+{
+    const bool record = stop.output == "record";
+    const std::wstring what = record ? L"recording" : L"streaming";
+    LOG_INFO(L"Asking the user to confirm stopping " + what + L" (" + Utf8ToWide(stop.requestType) + stop.source + L")");
+    StatusWindow::SetValue(L"OBS", L"Stop confirmation", L"Asking: stop " + what + L"?", true);
+    StatusWindow::AddEvent(L"OBS", L"Asking the user to confirm stopping " + what);
+
+    // No owner and MB_TASKMODAL so the question shows even while the main window is minimized; No is the default.
+    const int answer = MessageBoxW(nullptr,
+        record ? L"Are you sure you want to stop recording?" : L"Are you sure you want to stop streaming?",
+        record ? L"OBS-Talk - Stop Recording" : L"OBS-Talk - Stop Streaming",
+        MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_TASKMODAL | MB_TOPMOST | MB_SETFOREGROUND);
+    g_stopsAwaitingConfirm.erase(stop.output);
+    if (answer == 0)
+        LOG_ERROR(L"Showing the stop " + what + L" confirmation failed: " + Logger::Win32Error(GetLastError()));
+    if (answer != IDYES)
+    {
+        LOG_INFO(L"User answered No; " + what + L" was not stopped");
+        StatusWindow::SetValue(L"OBS", L"Stop confirmation", L"No: " + what + L" not stopped", true);
+        StatusWindow::AddEvent(L"OBS", L"Stop " + what + L" cancelled by the user");
+        return;
+    }
+    if (g_closing)
+        return;
+    LOG_INFO(L"User answered Yes; stopping " + what);
+    StatusWindow::SetValue(L"OBS", L"Stop confirmation", L"Yes: stopping " + what, true);
+    StatusWindow::AddEvent(L"OBS", L"Stop " + what + L" confirmed by the user");
+    // A confirmed toggle is sent as a stop so it cannot start the output if OBS stopped it while the question was open.
+    if (!SendObsRequest(record ? "StopRecord" : "StopStream", "", stop.source, stop.toast))
+    {
+        LOG_WARN(L"Cannot stop " + what + L": not connected to OBS");
+        StatusWindow::AddEvent(L"OBS", L"Cannot stop " + what + L": not connected to OBS");
+    }
 }
 
 int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
@@ -294,33 +385,30 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
         Updater::Initialize(hWnd, [] { ObsConnection::StartObsIfNotRunning(); });
 
         // CLIPS rules send OBS requests with (obs-request "Type" ["{json}"]).
-        ClipsEngine::SetObsRequestHandler([](const std::string& requestType, const std::string& jsonData)
+        // Requests that stop recording or streaming wait for the user's Yes (WM_APP_CONFIRM_STOP); the rule sees TRUE.
+        ClipsEngine::SetObsRequestHandler([hWnd](const std::string& requestType, const std::string& jsonData)
         {
+            const char* output = g_obs.IsConnected() ? OutputStoppedBy(requestType) : nullptr;
+            if (!output)
+                return SendObsRequest(requestType, jsonData, L"", true);
             const std::wstring request = Utf8ToWide(requestType) + (jsonData.empty() ? L"" : L" " + Utf8ToWide(jsonData));
-            std::string requestId;
-            auto rememberToast = [&]
+            if (!g_stopsAwaitingConfirm.insert(output).second)
             {
-                if (Toast::IsEnabled())
-                    g_pendingToasts[requestId] = Toast::CommandText(requestType, jsonData);
-            };
-            if (jsonData.empty())
-            {
-                const bool sent = g_obs.SendRequest(requestType, nullptr, &requestId);
-                StatusWindow::SetValue(L"OBS", L"Last request", request + (sent ? L" (sent)" : L" (not sent: not connected)"), true);
-                if (sent) rememberToast();
-                return sent;
+                LOG_INFO(L"obs-request " + request + L" ignored: already asking the user to confirm that stop");
+                StatusWindow::SetValue(L"OBS", L"Last request", request + L" (ignored: already asking to confirm)", true);
+                return true;
             }
-            nlohmann::json data = nlohmann::json::parse(jsonData, nullptr, false);
-            if (!data.is_object())
+            auto payload = new PendingStop{ output, requestType, L"", true };
+            if (!PostMessageW(hWnd, WM_APP_CONFIRM_STOP, 0, (LPARAM)payload))
             {
-                LOG_WARN("obs-request " + requestType + " not sent: requestData is not a JSON object: " + jsonData);
-                StatusWindow::SetValue(L"OBS", L"Last request", request + L" (not sent: requestData is not a JSON object)", true);
+                LOG_ERROR(L"Posting the stop confirmation to the main window failed: " + Logger::Win32Error(GetLastError()));
+                g_stopsAwaitingConfirm.erase(output);
+                delete payload;
+                StatusWindow::SetValue(L"OBS", L"Last request", request + L" (not sent: could not ask to confirm)", true);
                 return false;
             }
-            const bool sent = g_obs.SendRequest(requestType, data, &requestId);
-            StatusWindow::SetValue(L"OBS", L"Last request", request + (sent ? L" (sent)" : L" (not sent: not connected)"), true);
-            if (sent) rememberToast();
-            return sent;
+            StatusWindow::SetValue(L"OBS", L"Last request", request + L" (waiting for the user to confirm)", true);
+            return true;
         });
 
         // Speech commands: each recognized phrase goes to the CLIPS rules (ClipsEngine::Heard).
@@ -366,6 +454,12 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
                 g_pendingToasts.clear();
         }
         break;
+    case WM_APP_CONFIRM_STOP:
+        {
+            std::unique_ptr<PendingStop> stop(reinterpret_cast<PendingStop*>(lParam));
+            ConfirmStop(*stop);
+        }
+        break;
     case WM_APP_OBS_SCENES:
         {
             std::unique_ptr<std::vector<ObsWebSocket::SceneInfo>> scenes(reinterpret_cast<std::vector<ObsWebSocket::SceneInfo>*>(lParam));
@@ -403,12 +497,14 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
             std::unique_ptr<std::wstring> state(reinterpret_cast<std::wstring*>(lParam));
             SetDlgItemTextW(hWnd, IDC_RECORD_STATUS, state->c_str());
             SetDlgItemTextW(hWnd, IDC_RECORD_BUTTON, wParam ? L"Stop Recording" : L"Start Recording");
+            g_recordingActive = wParam != 0;
             StatusWindow::SetValue(L"OBS", L"Recording", (wParam ? L"On: " : L"Off: ") + *state);
             StatusWindow::AddEvent(L"OBS", L"Recording " + std::wstring(wParam ? L"on" : L"off") + L": " + *state);
             ClipsEngine::SetStateFact(L"obs-recording", wParam ? L"(obs-recording on)" : L"(obs-recording off)");
         }
         break;
     case WM_APP_OBS_STREAMING:
+        g_streamingActive = wParam != 0;
         StatusWindow::SetValue(L"OBS", L"Streaming", wParam ? L"On" : L"Off");
         StatusWindow::AddEvent(L"OBS", wParam ? L"Streaming on" : L"Streaming off");
         ClipsEngine::SetStateFact(L"obs-streaming", wParam ? L"(obs-streaming on)" : L"(obs-streaming off)");
@@ -482,7 +578,14 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
                 break;
             case IDC_RECORD_BUTTON:
                 LOG_INFO(L"User clicked the recording button");
-                if (!g_obs.ToggleRecord())
+                if (g_recordingActive.value_or(false) && g_obs.IsConnected())
+                {
+                    if (g_stopsAwaitingConfirm.insert("record").second)
+                        ConfirmStop(PendingStop{ "record", "ToggleRecord", L" from the recording button", false });
+                    else
+                        LOG_INFO(L"Recording button ignored: already asking the user to confirm stopping recording");
+                }
+                else if (!g_obs.ToggleRecord())
                 {
                     LOG_WARN(L"Cannot toggle recording: not connected to OBS");
                     SetDlgItemTextW(hWnd, IDC_RECORD_STATUS, L"Not connected to OBS.");
@@ -635,6 +738,8 @@ void UpdateConnectionUi(HWND hWnd)
     EnableWindow(GetDlgItem(hWnd, IDC_RECORD_BUTTON), connected);
     if (!connected)
     {
+        g_recordingActive.reset();
+        g_streamingActive.reset();
         SetDlgItemTextW(hWnd, IDC_RECORD_BUTTON, L"Toggle Recording");
         SetDlgItemTextW(hWnd, IDC_RECORD_STATUS, L"Not connected to OBS");
         ClipsEngine::SetStateFact(L"obs-recording", L"");

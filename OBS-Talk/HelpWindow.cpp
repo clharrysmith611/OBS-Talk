@@ -283,7 +283,7 @@ OBS starts recording (request `StartRecord`). If OBS is already recording, nothi
 - turn on the recording
 - turn recording on
 ## Stop recording
-OBS stops recording and saves the file (request `StopRecord`). If OBS is not recording, nothing is sent and the message is "OBS is not recording".
+OBS stops recording and saves the file (request `StopRecord`). OBS-Talk first asks **"Are you sure you want to stop recording?"**; recording stops only when you click **Yes** (see [[Confirming a Stop]]). If OBS is not recording, nothing is sent and the message is "OBS is not recording".
 - stop recording
 - stop the recording
 - stop recording now
@@ -294,7 +294,7 @@ OBS stops recording and saves the file (request `StopRecord`). If OBS is not rec
 - turn off the recording
 - turn recording off
 ## Toggle recording
-Starts recording when OBS is not recording and stops it when it is (request `ToggleRecord`).
+Starts recording when OBS is not recording and stops it when it is (request `ToggleRecord`). Stopping asks you to confirm first, like **Stop recording**.
 - toggle recording
 - toggle the recording
 - toggle record
@@ -320,7 +320,7 @@ OBS starts the stream (request `StartStream`). If OBS is already streaming, noth
 - turn streaming on
 - go live
 ## Stop streaming
-OBS ends the stream (request `StopStream`). If OBS is not streaming, nothing is sent and the message is "OBS is not streaming".
+OBS ends the stream (request `StopStream`). OBS-Talk first asks **"Are you sure you want to stop streaming?"**; the stream ends only when you click **Yes** (see [[Confirming a Stop]]). If OBS is not streaming, nothing is sent and the message is "OBS is not streaming".
 - stop streaming
 - stop the stream
 - stop stream
@@ -333,11 +333,26 @@ OBS ends the stream (request `StopStream`). If OBS is not streaming, nothing is 
 - turn off the stream
 - turn streaming off
 ## Toggle streaming
-Starts the stream when OBS is not streaming and ends it when it is (request `ToggleStream`).
+Starts the stream when OBS is not streaming and ends it when it is (request `ToggleStream`). Ending the stream asks you to confirm first, like **Stop streaming**.
 - toggle streaming
 - toggle the stream
 - toggle stream
 > **Note:** When OBS-Talk is not connected to OBS, the message is "Cannot start streaming: not connected to OBS" (or stop / toggle).
+)HELP", nullptr },
+
+	{ 1, L"Confirming a Stop", LR"HELP(
+So that a misheard command or a stray click never ends your recording or stream by accident, OBS-Talk asks before it stops either one:
+- **"Are you sure you want to stop recording?"** for **Stop recording**, **Toggle recording** while OBS is recording, and the **Stop Recording** button in the [[Main Window]].
+- **"Are you sure you want to stop streaming?"** for **Stop streaming** and **Toggle streaming** while OBS is streaming.
+## Answering
+- Click **Yes** to stop. OBS stops recording or ends the stream (requests `StopRecord` / `StopStream`), and a toast shows if [[Command Toasts]] are on and the stop came from a speech command.
+- Click **No**, press **Esc** or close the question to keep going. **No** is the default button, so pressing **Enter** also keeps going.
+## Notes
+- The question appears on top of other windows, even when OBS-Talk is minimized.
+- Saying the stop command again while the question is open does not open a second question.
+- The same question is asked for stops sent by your own rules and by the [[CLIPS Console]], for example `(obs-request "StopRecord")`.
+- Nothing is asked when OBS-Talk is not connected to OBS, or when OBS is not recording or streaming.
+- The [[Status Window]] shows the question and your answer in **OBS > Stop confirmation**.
 )HELP", nullptr },
 
 	{ 1, L"Scene Commands", LR"HELP(
@@ -391,7 +406,7 @@ OBS-Talk is one main window with a few more windows you open from its menus and 
 	{ 1, L"Main Window", LR"HELP(
 The main window opens when OBS-Talk starts. Closing it exits OBS-Talk.
 - **Recording:** shows whether OBS is recording. Before OBS is connected it says **Not connected to OBS**, and while OBS is still starting it says **Waiting for OBS to finish starting...**.
-- **Start Recording** / **Stop Recording** starts or stops recording in OBS directly, without speech or rules. It is disabled while OBS is not connected. It does not show a toast.
+- **Start Recording** / **Stop Recording** starts or stops recording in OBS directly, without speech or rules. **Stop Recording** asks you to confirm first (see [[Confirming a Stop]]). It is disabled while OBS is not connected. It does not show a toast.
 - **CLIPS Rules...** opens the [[CLIPS Rules Window]].
 - The **status bar** at the bottom shows the connection to OBS: what OBS-Talk is doing, or why it cannot connect. See [[Connection Messages]].
 > **Note:** Once OBS-Talk has connected, it closes by itself when you close OBS (the status bar says **OBS closed. Closing OBS-Talk...**).
@@ -442,6 +457,7 @@ Open it with **View > Show Status**. It stays on top of other windows, so you ca
 - **Connection**, **Status**: the connection to OBS.
 - **Recording**, **Streaming**: the state OBS reports.
 - **Last request**, **Last error**: the last request sent to OBS and the last error OBS returned.
+- **Stop confirmation**: the last "Are you sure?" question before stopping recording or streaming and your answer (see [[Confirming a Stop]]).
 ## Speech
 - **Recognizer**, **Microphone**: whether speech recognition is running and which microphone it uses.
 - **Command phrases**: how many phrases the recognizer listens for.

@@ -72,7 +72,8 @@ https://github.com/obsproject/obs-websocket/blob/master/docs/generated/protocol.
 | `obs-request` CLIPS function, `ot_replace_fact`, `ot_fact_slot_strings` | `OBS-Talk\clips\obstalk_bridge.c` / `.h` |
 | Command phrases for the recognizer's grammar | `NotifyCommandPhrases()` in `OBS-Talk\ClipsEngine.cpp` (`speech-command` and `scene-switch-phrase` phrases) -> `SpeechRecognizer::LoadCommandGrammar` |
 | Wake word and its accepted variants | `WakeWord::Variants()` / `WakeWord::Strip()` in `OBS-Talk\WakeWord.h` |
-| `obs-request` handler (JSON parse, send) | `WM_CREATE` in `OBS-Talk\OBS-Talk.cpp` |
+| `obs-request` handler (JSON parse, send) | `WM_CREATE` and `SendObsRequest()` in `OBS-Talk\OBS-Talk.cpp` |
+| "Are you sure?" before stopping recording / streaming | `OutputStoppedBy()`, `ConfirmStop()` and `WM_APP_CONFIRM_STOP` in `OBS-Talk\OBS-Talk.cpp`: every `StopRecord` / `StopStream` (and `ToggleRecord` / `ToggleStream` while on) from any rule, the console or the record button waits for Yes; the `obs-request` returns TRUE while it waits. A new request that stops an output should be added to `OutputStoppedBy()` |
 | State facts from OBS (`obs-recording`, `obs-streaming`, `obs-current-scene`) | `WM_APP_OBS_RECORDING`, `WM_APP_OBS_STREAMING`, `WM_APP_OBS_CURRENT_SCENE` and `UpdateConnectionUi` in `OBS-Talk\OBS-Talk.cpp` |
 | OBS events received | `ObsWebSocket::HandleMessage` in `OBS-Talk\ObsWebSocket.cpp` (subscribed: `EventSubscriptionConfig`, `EventSubscriptionScenes`, `EventSubscriptionOutputs`; scene and scene collection changes ask for the scene list again) |
 | Status window (View > Show Status): rows, activity, CLIPS facts | `OBS-Talk\StatusWindow.h` / `.cpp` (`kDefaultRows`, `RefreshPolled()`) |
@@ -165,7 +166,7 @@ Usually only `DefaultRuleConstructs()` changes; no C++ logic is needed.
 detailed status of OBS-Talk and OBS. The menu item is a check box; closing the window clears the check mark
 (`StatusWindow::SetOnClosed` -> `SetShowStatusCheck` in `OBS-Talk.cpp`). It shows:
 
-- **Status** rows grouped by area: `OBS` (connection, status text, recording, streaming, last request, last error),
+- **Status** rows grouped by area: `OBS` (connection, status text, recording, streaming, last request, stop confirmation, last error),
   `Speech` (recognizer, microphone, command phrases, last heard, last command), `Scenes` (OBS scenes found, current
   scene, spoken names, spoken names available to switch by name), `CLIPS` (engine, rules file, load error, last input,
   last output, last run), `Toast` (command toasts on/off, last toast).
@@ -260,11 +261,11 @@ Say the wake word first, e.g. "OBS start recording".
 | Command | Phrases | OBS request |
 |---------|---------|-------------|
 | `start-recording` | start recording, start the recording, start a recording, start recording now, begin recording, begin the recording, turn on recording, turn on the recording, turn recording on | `StartRecord` (says "OBS is already recording" when on) |
-| `stop-recording` | stop recording, stop the recording, stop recording now, end recording, end the recording, finish recording, turn off recording, turn off the recording, turn recording off | `StopRecord` (says "OBS is not recording" when off) |
-| `toggle-recording` | toggle recording, toggle the recording, toggle record | `ToggleRecord` |
+| `stop-recording` | stop recording, stop the recording, stop recording now, end recording, end the recording, finish recording, turn off recording, turn off the recording, turn recording off | `StopRecord` after the user confirms (says "OBS is not recording" when off) |
+| `toggle-recording` | toggle recording, toggle the recording, toggle record | `ToggleRecord` (confirmed and sent as `StopRecord` when on) |
 | `start-streaming` | start streaming, start the stream, start a stream, start stream, start streaming now, begin streaming, begin the stream, turn on streaming, turn on the stream, turn streaming on, go live | `StartStream` (says "OBS is already streaming" when on) |
-| `stop-streaming` | stop streaming, stop the stream, stop stream, stop streaming now, end streaming, end the stream, end stream, finish streaming, turn off streaming, turn off the stream, turn streaming off | `StopStream` (says "OBS is not streaming" when off) |
-| `toggle-streaming` | toggle streaming, toggle the stream, toggle stream | `ToggleStream` |
+| `stop-streaming` | stop streaming, stop the stream, stop stream, stop streaming now, end streaming, end the stream, end stream, finish streaming, turn off streaming, turn off the stream, turn streaming off | `StopStream` after the user confirms (says "OBS is not streaming" when off) |
+| `toggle-streaming` | toggle streaming, toggle the stream, toggle stream | `ToggleStream` (confirmed and sent as `StopStream` when on) |
 | `switch-scene` | any `scene-switch-prefix` followed by a spoken scene name: switch to, switch to the, switch to scene, switch scene to, change to, change to the, change scene to, go to, go to the, go to scene, cut to, cut to the, show, show scene; e.g. "switch to game" | `SetCurrentProgramScene` with `{"sceneName": ...}` (says "OBS is already showing scene ..." when it is the current scene) |
 
 Keep this table and the Recording, Streaming and Scene Commands topics in the Help window (`kTopics` in
