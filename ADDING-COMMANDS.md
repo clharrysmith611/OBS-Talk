@@ -7,6 +7,10 @@ Make every file change yourself; never ask the user to edit or add files.
 Status). Decide what a user or developer would want to watch while it runs and add it; see
 [Status window](#status-window-view--show-status) below.
 
+**Every new or changed feature, command, phrase, window, menu item, setting, file or shortcut must be documented in
+the Help window** (Help > OBS-Talk Help, F1) in the same change: the topics in `kTopics` in
+`OBS-Talk\HelpWindow.cpp`. See [Help window](#help-window-help--obs-talk-help) below.
+
 ## How a speech command flows
 
 1. `SpeechRecognizer` (SAPI, background thread) recognizes a phrase and calls `OnRecognized`. It listens with one
@@ -75,6 +79,7 @@ https://github.com/obsproject/obs-websocket/blob/master/docs/generated/protocol.
 | Toast after a successful command (View > Toast Successful Commands, `"toast"` in `Settings.json`) | `OBS-Talk\Toast.h` / `.cpp` (`Toast::CommandText()` maps a request type to the short text, e.g. `StartRecord` -> "Recording Started"); `g_pendingToasts` and `WM_APP_OBS_REQUEST_DONE` in `OBS-Talk\OBS-Talk.cpp` show it when OBS reports the `obs-request` succeeded |
 | Spoken scene names (Scenes > Name Scenes window, `"scenes"` in `Settings.json`), scene list from OBS | `OBS-Talk\SceneNames.h` / `.cpp`: `SceneForSpokenName()`, `SpokenNames()`, `Scenes()`, `PublishSceneFacts()` (the `obs-scene` facts); `GetSceneList` parsed in `ObsWebSocket::HandleMessage` (`OnSceneList` -> `WM_APP_OBS_SCENES`, `OnCurrentSceneChanged` -> `WM_APP_OBS_CURRENT_SCENE`) |
 | The user's live rules file | `%APPDATA%\OBS-Talk\OBS-Talk Rules.clp` |
+| User help (Help > OBS-Talk Help, F1): topics, F1 topic per window | `kTopics` and `TopicForWindow()` in `OBS-Talk\HelpWindow.cpp`; instructions in `OBS-Talk\HelpWindow.h` |
 
 ## Checklist: add a speech command for an existing OBS request
 
@@ -125,6 +130,9 @@ Usually only `DefaultRuleConstructs()` changes; no C++ logic is needed.
    `obs-request` is already shown (text heard, CLIPS input/output, OBS requests); new state or C++ usually needs a row.
 10. **Toast text**: a new OBS request type gets a toast made from its name (`PauseRecord` -> "Pause Record");
    add a short, friendlier text (two or three words) to `kKnown` in `Toast::CommandText()` (`OBS-Talk\Toast.cpp`).
+11. **Help**: add the command, every phrase, what it does in OBS and its guards to the matching `... Commands` topic
+   in `kTopics` (`OBS-Talk\HelpWindow.cpp`), or a new topic under "Speech Commands" for a new area, and update
+   [Current speech commands](#current-speech-commands) below. See [Help window](#help-window-help--obs-talk-help).
 
 ## Checklist: a command that needs something new in C++
 
@@ -148,6 +156,8 @@ Usually only `DefaultRuleConstructs()` changes; no C++ logic is needed.
   with `logical` support from `obs-scene` facts) and `speech-to-scene-switch`. A new phrase template must also be
   added to `NotifyCommandPhrases()` so the recognizer listens for it. In C++, resolve what was said with
   `SceneNames::SceneForSpokenName(text)`, which returns the OBS scene name (case and extra spaces ignored) or `""`.
+- **Help**: document new facts and CLIPS functions in the "Facts and Functions Reference" help topic, new
+  windows, menu items and settings in their own topics (see the next sections).
 
 ## Status window (View > Show Status)
 
@@ -177,6 +187,33 @@ run would need to see, then:
 | Data from a worker thread | post it to the UI thread first (a `WM_APP_*` message in `OBS-Talk.cpp`, like `WM_APP_SPEECH_STATUS`) |
 
 Keep the values short (one line; line breaks are shown as spaces) and never show secrets (passwords, tokens).
+
+## Help window (Help > OBS-Talk Help)
+
+**Help > OBS-Talk Help** (or **F1** in any OBS-Talk window) opens the user guide (`OBS-Talk\HelpWindow.cpp`): a
+topic tree with a search box, the formatted topic with links, Back and Forward. F1 opens the topic for the active
+window (`TopicForWindow()`). The "Your Speech Commands Right Now" topic is read from the live rules each time it
+is shown (`ClipsEngine::Query`), so user-added commands and scene names appear without any help change.
+
+**Document every new or changed feature here, in the same change.** The topics are the `kTopics` table in
+`HelpWindow.cpp` (in tree order; level 0 = top-level, level 1 = under the level-0 topic above it; titles are unique
+and used by links, `HelpWindow::Open` and `TopicForWindow`). The markup is described in the comment above `kTopics`
+(`##` heading, `-` bullet, `1.` step, `>` note, four-space code line, `**bold**`, backquoted code,
+`[[Topic Title]]` links). Keep the text ASCII and use the words the user sees on screen.
+
+| You added or changed | Update |
+|----------------------|--------|
+| A speech command or phrase | The matching `... Commands` topic (every phrase, what it does, its guards) and [Current speech commands](#current-speech-commands) |
+| A CLIPS fact, template or function | "Facts and Functions Reference" (and "Writing Rules" if it changes how rules are written) |
+| A window | A new topic, "Menu Reference", and a row in `TopicForWindow()` mapping its window class to the topic (F1) |
+| A menu item, button or setting | The topic of its window, "Menu Reference", and "Files and Settings" for anything saved |
+| A keyboard shortcut | "Keyboard Shortcuts" and the topic of its window |
+| A file or folder | "Files and Settings" |
+| A multi-step task for users | A topic under "Workflows" |
+| A new error or problem users can hit | "Troubleshooting" (and "Connection Messages" for OBS connection text) |
+
+Link new topics from related ones with `[[Title]]`; a link to a missing title does nothing and logs a warning, so
+check every link target matches a title exactly. Build, then open Help > OBS-Talk Help and read the changed topics.
 
 ## Existing users (merge behavior)
 
@@ -230,4 +267,5 @@ Say the wake word first, e.g. "OBS start recording".
 | `toggle-streaming` | toggle streaming, toggle the stream, toggle stream | `ToggleStream` |
 | `switch-scene` | any `scene-switch-prefix` followed by a spoken scene name: switch to, switch to the, switch to scene, switch scene to, change to, change to the, change scene to, go to, go to the, go to scene, cut to, cut to the, show, show scene; e.g. "switch to game" | `SetCurrentProgramScene` with `{"sceneName": ...}` (says "OBS is already showing scene ..." when it is the current scene) |
 
-Keep this table up to date when you add or change commands.
+Keep this table and the Recording, Streaming and Scene Commands topics in the Help window (`kTopics` in
+`OBS-Talk\HelpWindow.cpp`) up to date when you add or change commands.

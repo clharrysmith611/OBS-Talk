@@ -1073,6 +1073,18 @@ std::wstring FactsText()
 	return o;
 }
 
+bool Query(const std::wstring& expression, std::wstring& output)
+{
+	output.clear();
+	if (!g_env) return false;
+	std::string out;
+	const bool ok = ot_command(g_env, ToUtf8(expression).c_str(), AppendText, &out) != 0;
+	output = FromUtf8(out);
+	if (!ok)
+		LOG_DEBUG(L"CLIPS query failed (expected when a template is missing): " + expression);
+	return ok;
+}
+
 std::wstring LiveView()
 {
 	FlushErrors();

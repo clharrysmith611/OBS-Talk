@@ -78,6 +78,11 @@ namespace ClipsEngine
 	std::wstring EngineSummary();
 	// The facts in working memory, one per line ("" when there are none or the engine is not running).
 	std::wstring FactsText();
+	// Evaluates a read-only CLIPS expression in the live engine without showing it in the console, the live view or
+	// the Status window; 'output' is what it printed (to t or as errors). Returns false when the engine is not
+	// running or the expression failed (e.g. its deftemplate does not exist). Used by the help window to list
+	// the user's speech commands, e.g. (do-for-all-facts ((?f speech-command)) TRUE (printout t ?f:phrase crlf)).
+	bool Query(const std::wstring& expression, std::wstring& output);
 
 	// Opens (or brings forward) the CLIPS rules editor window.
 	void OpenEditor(HWND owner);

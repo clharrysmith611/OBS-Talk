@@ -145,6 +145,7 @@
     <ClInclude Include="ClipsEngine.h" />
     <ClInclude Include="clips\obstalk_bridge.h" />
     <ClInclude Include="framework.h" />
+    <ClInclude Include="HelpWindow.h" />
     <ClInclude Include="Logger.h" />
     <ClInclude Include="OBS-Talk.h" />
     <ClInclude Include="ObsConnection.h" />
@@ -170,6 +171,7 @@
       <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ObjectFileName>$(IntDir)clips\</ObjectFileName>
     </ClCompile>
+    <ClCompile Include="HelpWindow.cpp" />
     <ClCompile Include="Logger.cpp" />
     <ClCompile Include="OBS-Talk.cpp" />
     <ClCompile Include="ObsConnection.cpp" />

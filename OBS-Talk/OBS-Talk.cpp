@@ -9,6 +9,7 @@
 #include "Logger.h"
 #include "ObsWebSocket.h"
 #include "ClipsEngine.h"
+#include "HelpWindow.h"
 #include "ObsConnection.h"
 #include "AudioSettings.h"
 #include "SceneNames.h"
@@ -120,7 +121,8 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
     {
         HWND micWnd = AudioSettings::Window();
         HWND scenesWnd = SceneNames::Window();
-        if (!TranslateAccelerator(msg.hwnd, hAccelTable, &msg) && !IsDialogMessage(g_hWnd, &msg) &&
+        if (!TranslateAccelerator(g_hWnd, hAccelTable, &msg) && !HelpWindow::PreTranslateMessage(msg) &&
+            !IsDialogMessage(g_hWnd, &msg) &&
             !(micWnd && IsDialogMessage(micWnd, &msg)) && !(scenesWnd && IsDialogMessage(scenesWnd, &msg)))
         {
             TranslateMessage(&msg);
@@ -520,6 +522,20 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
                 LOG_INFO(L"User opened the CLIPS Rules window");
                 ClipsEngine::OpenEditor(hWnd);
                 break;
+            case IDM_HELP_CONTENTS:
+                {
+                    // F1 (accelerator) opens the topic of the window that has the focus; the menu opens the help as it was.
+                    std::wstring topic;
+                    if (HIWORD(wParam) == 1)
+                    {
+                        GUITHREADINFO gti{ sizeof(gti) };  // not GetFocus(): CLIPS defines a C function with that name
+                        if (GetGUIThreadInfo(GetCurrentThreadId(), &gti))
+                            topic = HelpWindow::TopicForWindow(gti.hwndFocus ? gti.hwndFocus : gti.hwndActive);
+                    }
+                    LOG_INFO(L"User opened Help > OBS-Talk Help" + (topic.empty() ? std::wstring() : L" (F1: " + topic + L")"));
+                    HelpWindow::Open(hWnd, topic);
+                }
+                break;
             case IDM_CHECK_UPDATES:
                 LOG_INFO(L"User chose Help > Check for Updates");
                 Updater::CheckNow();
@@ -562,6 +578,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
     case WM_DESTROY:
         LOG_INFO(L"Main window closing; shutting down all subsystems");
         g_closing = true;
+        HelpWindow::Shutdown();
         StatusWindow::Shutdown();
         Toast::Shutdown();
         g_speech.Stop();

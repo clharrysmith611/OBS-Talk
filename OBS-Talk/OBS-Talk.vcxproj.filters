@@ -30,6 +30,9 @@
     <ClInclude Include="OBS-Talk.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="HelpWindow.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="ObsConnection.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -72,6 +75,9 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="OBS-Talk.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="HelpWindow.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="ObsConnection.cpp">
