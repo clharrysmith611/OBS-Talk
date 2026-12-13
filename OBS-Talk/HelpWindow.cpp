@@ -154,7 +154,7 @@ Step-by-step guides for common jobs:
 )HELP", nullptr },
 	{ 1, L"Adding Your Own Voice Command", LR"HELP(
 This example adds **"OBS pause recording"** and **"OBS resume recording"**. The same steps work for anything obs-websocket can do: muting an input, starting the replay buffer, saving a replay and more.
-1. Click **CLIPS Rules...** in the main window.
+1. Click **Settings > CLIPS Rules...** in the main window.
 2. Go to the end of the rules in the editor and paste the text below.
 3. Click **Check Rules**. Fix any error it reports (usually a missing parenthesis or quote).
 4. Click **Save & Apply**. OBS-Talk starts listening for the new phrases at once.
@@ -201,7 +201,7 @@ See also [[Writing Rules]], [[Facts and Functions Reference]] and [[Using an AI 
 	{ 1, L"Changing What a Command Does", LR"HELP(
 All commands, including the built-in ones, are rules in your rules file. You can change them in the [[CLIPS Rules Window]].
 ## Add another phrase for an existing command
-1. Open **CLIPS Rules...** and search (**Ctrl+F**) for an existing phrase, for example `start recording`.
+1. Open **Settings > CLIPS Rules...** and search (**Ctrl+F**) for an existing phrase, for example `start recording`.
 2. Add a new line next to it with your wording, for example `(speech-command (phrase "roll camera") (command start-recording))`.
 3. Click **Save & Apply**, then say "OBS roll camera".
 ## Remove a phrase
@@ -215,7 +215,7 @@ Edit the defrule for the command, for example `stop-recording`, and click **Save
 
 	{ 1, L"Testing Rules Without Speaking", LR"HELP(
 The [[CLIPS Console]] lets you give the rules the same facts that speech does, so you can test a rule without saying anything.
-1. Open **CLIPS Rules...**, then **CLIPS Console...**.
+1. Open **Settings > CLIPS Rules...**, then **CLIPS Console...**.
 2. Type the phrase as OBS-Talk would pass it on (lowercase, no wake word) and press Enter:
 
 	(assert (speech-heard "start recording"))
@@ -302,7 +302,6 @@ Starts recording when OBS is not recording and stops it when it is (request `Tog
 - toggle record
 ## Notes
 - When OBS-Talk is not connected to OBS, the message is "Cannot start recording: not connected to OBS" (or stop / toggle).
-- The **Start Recording** / **Stop Recording** button in the [[Main Window]] does the same without speaking.
 - Pause and resume are not built in; [[Adding Your Own Voice Command]] shows how to add them.
 )HELP", nullptr },
 
@@ -344,7 +343,7 @@ Starts the stream when OBS is not streaming and ends it when it is (request `Tog
 
 	{ 1, L"Confirming a Stop", LR"HELP(
 So that a misheard command or a stray click never ends your recording or stream by accident, OBS-Talk asks before it stops either one:
-- **"Are you sure you want to stop recording?"** for **Stop recording**, **Toggle recording** while OBS is recording, and the **Stop Recording** button in the [[Main Window]].
+- **"Are you sure you want to stop recording?"** for **Stop recording** and **Toggle recording** while OBS is recording.
 - **"Are you sure you want to stop streaming?"** for **Stop streaming** and **Toggle streaming** while OBS is streaming.
 ## Answering
 - Click **Yes** to stop. OBS stops recording or ends the stream (requests `StopRecord` / `StopStream`), and a toast shows if [[Command Toasts]] are on and the stop came from a speech command.
@@ -431,8 +430,8 @@ This list is read from the running rules engine each time you open this topic, s
 - Windows speech recognition works best when Windows has a speech language installed that matches the language you speak (**Windows Settings > Time & language > Speech**).
 )HELP", nullptr },
 	{ 0, L"Windows and Menus", LR"HELP(
-OBS-Talk is one main window with a few more windows you open from its menus and buttons:
-- [[Main Window]]: the connection, recording state and the most used buttons.
+OBS-Talk is one main window with a few more windows you open from its menus:
+- [[Main Window]]: the version, the connection and the recording state.
 - [[Menu Reference]]: every menu command.
 - [[Microphone]]: choose the microphone OBS-Talk listens to.
 - [[Name Scenes]]: the names you say to switch scenes.
@@ -445,10 +444,11 @@ OBS-Talk is one main window with a few more windows you open from its menus and 
 
 	{ 1, L"Main Window", LR"HELP(
 The main window opens when OBS-Talk starts. Closing it exits OBS-Talk.
-- **Recording:** shows whether OBS is recording. Before OBS is connected it says **Not connected to OBS**, and while OBS is still starting it says **Waiting for OBS to finish starting...**.
-- **Start Recording** / **Stop Recording** starts or stops recording in OBS directly, without speech or rules. **Stop Recording** asks you to confirm first (see [[Confirming a Stop]]). It is disabled while OBS is not connected. It does not show a toast.
-- **CLIPS Rules...** opens the [[CLIPS Rules Window]].
+- **Version** at the top, in large text, is the version of OBS-Talk you are running.
+- **Last updated** below it is the date this version of OBS-Talk was installed or updated on this computer.
+- **Recording:** shows whether OBS is recording. Before OBS is connected it says **Not connected to OBS**, and while OBS is still starting it says **Waiting for OBS to finish starting...**. Say **"OBS start recording"** or **"OBS stop recording"** to change it (see [[Recording Commands]]).
 - The **status bar** at the bottom shows the connection to OBS: what OBS-Talk is doing, or why it cannot connect. See [[Connection Messages]].
+- Open the [[CLIPS Rules Window]] with **Settings > CLIPS Rules...**.
 - Say **"OBS talk"** (or "OBS on top", "OBS bring to the foreground" and more) to restore this window and bring it to the front. See [[Window Commands]].
 > **Note:** Once OBS-Talk has connected, it closes by itself when you close OBS (the status bar says **OBS closed. Closing OBS-Talk...**).
 See [[Menu Reference]] for the menus.
@@ -457,6 +457,7 @@ See [[Menu Reference]] for the menus.
 	{ 1, L"Menu Reference", LR"HELP(
 ## Settings
 - **Microphone...** chooses the microphone OBS-Talk listens to. See [[Microphone]].
+- **CLIPS Rules...** opens the [[CLIPS Rules Window]], where you view and change the rules behind the speech commands.
 - **Exit** closes OBS-Talk. If the CLIPS Rules window or Name Scenes has unsaved changes, it asks whether to save them first.
 ## Scenes
 - **Name Scenes...** sets the names you say to switch to each OBS scene. See [[Name Scenes]].
@@ -465,7 +466,7 @@ See [[Menu Reference]] for the menus.
 - **Toast Successful Commands** turns the on-screen confirmations on or off. A check mark means they are on. See [[Command Toasts]].
 ## Help
 - **OBS-Talk Help** (**F1**) opens this help. Pressed in another OBS-Talk window, F1 opens the topic for that window.
-- **Check for Updates...** checks for a newer OBS-Talk and offers to install it. See [[Updates]].
+- **Check for Updates...** checks for a newer OBS-Talk and installs it straight away. See [[Updates]].
 - **Copy Log to Clipboard** copies the recent log for a support request. See [[Sending Your Log for Support]].
 - **About ...** (**Alt+?**) shows the version of OBS-Talk.
 )HELP", nullptr },
@@ -521,7 +522,6 @@ A toast is a short confirmation in the middle of the screen, such as **Recording
 - A toast appears only after OBS reports that a request from the rules worked, so it confirms the command really happened.
 - It disappears after about two seconds. Click it to close it sooner.
 - Requests without their own text show the request name in words, for example **Pause Record**.
-- The **Start Recording** / **Stop Recording** button in the main window does not show a toast.
 > **Note:** If OBS captures your whole display, toasts are recorded and streamed too. Turn them off or capture a window instead. See [[Toasts Do Not Appear]] if they do not show.
 )HELP", nullptr },
 
@@ -547,7 +547,7 @@ CLIPS documentation and examples: https://www.clipsrules.net
 )HELP", nullptr },
 
 	{ 1, L"CLIPS Rules Window", LR"HELP(
-Open it with **CLIPS Rules...** in the main window. The editor at the top holds the text of your rules file; the live view below shows what the rules engine is doing.
+Open it with **Settings > CLIPS Rules...** in the main window. The editor at the top holds the text of your rules file; the live view below shows what the rules engine is doing.
 ## Editing and applying
 - **Check Rules** checks the editor text for errors without changing anything. It says **The rules are valid.** or shows the first error with its line.
 - **Save & Apply** saves the editor text to the rules file and loads it into the engine. If the rules have an error, nothing is saved or changed (**Not saved: the rules have errors.**) and the rules you had before keep working.
@@ -684,7 +684,7 @@ The default rules are the built-in commands: the phrase tables and the rules for
 
 	{ 1, L"Using an AI Assistant to Write Rules", LR"HELP(
 The top of your rules file contains **INSTRUCTIONS FOR AN AI ASSISTANT**: a short description of OBS-Talk, the facts and functions, and how the answer must look. An AI chat assistant that reads them can write working rules for you.
-1. Open **CLIPS Rules...**, click in the editor and press **Ctrl+A**, then **Ctrl+C** to copy the whole file.
+1. Open **Settings > CLIPS Rules...**, click in the editor and press **Ctrl+A**, then **Ctrl+C** to copy the whole file.
 2. In the AI chat, paste it and ask for what you want, for example: "Add a speech command that mutes the input Mic/Aux when I say mute my mic, and unmutes it when I say unmute my mic."
 3. Paste the answer at the end of the rules in the editor.
 4. Click **Check Rules**. If there is an error, paste the error message into the chat and ask for a fix.
@@ -741,9 +741,10 @@ OBS-Talk needs OBS Studio 28 or later (https://obsproject.com) and Windows speec
 )HELP", nullptr },
 
 	{ 1, L"Updates", LR"HELP(
-- Each time OBS-Talk starts, it checks GitHub for a newer version. If there is one, it asks whether to install it.
+- Each time OBS-Talk starts, it checks GitHub for a newer version. If there is one, it installs it without asking.
 - **Help > Check for Updates...** checks now and always tells you the result, even when you already have the latest version.
-- When you agree, OBS-Talk downloads the update, checks that the download is complete and unchanged, replaces itself and starts again. If it is installed in a folder you cannot write to, Windows asks for permission.
+- While updating, a window in the middle of the screen shows **Updating OBS-Talk to version ...** and the old and new version numbers. It waits 2 seconds so you can read it, then downloads the update (about a second), checks that the download is complete and unchanged, replaces itself and starts again. **Cancel** stops it before it is installed. If OBS-Talk is installed in a folder you cannot write to, Windows asks for permission.
+- The main window shows the version you are running and the date it was last updated.
 - Your rules, settings and logs are kept. New default rules are merged into your rules file; see [[Default Rules and Updates]].
 Release notes and downloads: https://github.com/clharrysmith611/OBS-Talk/releases
 )HELP", nullptr },
@@ -804,7 +805,7 @@ Look at the Activity list in the [[Status Window]] or the live view of the [[CLI
 
 	{ 1, L"Rules Have Errors", LR"HELP(
 If the rules file has an error, OBS-Talk keeps using the rules that last loaded without errors. When OBS-Talk starts with a broken rules file, no rules are loaded, so no voice commands work until you fix it.
-1. Open **CLIPS Rules...**. The status shows **Active rules have an error:** with the message.
+1. Open **Settings > CLIPS Rules...**. The status shows **Active rules have an error:** with the message.
 2. Click **Check Rules**. The error message names the construct and usually the line.
 3. Common causes: a missing or extra `)`, a missing `"`, a name used twice, a deftemplate used before it is defined, or non-ASCII characters such as curly quotes pasted from a web page or a chat.
 4. Fix it, click **Check Rules** again until it says **The rules are valid.**, then click **Save & Apply**.

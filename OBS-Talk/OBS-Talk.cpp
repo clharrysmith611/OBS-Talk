@@ -54,6 +54,10 @@ WCHAR szWindowClass[MAX_LOADSTRING];            // the main window class name
 HWND g_hWnd = nullptr;
 HWND g_hStatus = nullptr;                       // status bar along the bottom of the main window
 HFONT g_hFont = nullptr;
+HFONT g_hVersionFont = nullptr;                 // large text of the version number in the main window
+HFONT g_hUpdatedFont = nullptr;                 // slightly smaller text of the last-updated date below it
+constexpr int MainClientWidth = 410;            // client size of the main window without the status bar
+constexpr int MainClientHeight = 120;
 ObsWebSocket g_obs;
 SpeechRecognizer g_speech;
 std::atomic<bool> g_closing{ false };
@@ -70,7 +74,7 @@ struct PendingStop
 {
     std::string output;         // "record" or "stream"
     std::string requestType;    // the request that asked for it, e.g. "StopRecord" or "ToggleRecord"
-    std::wstring source;        // shown after the request in the Status window, e.g. L" from the recording button"
+    std::wstring source;        // shown after the request in the Status window (empty for requests from the CLIPS rules)
     bool toast = false;         // show a toast when OBS reports the stop worked (requests from the CLIPS rules)
 };
 
@@ -330,7 +334,7 @@ BOOL InitInstance(HINSTANCE hInstance, int nCmdShow)
    hInst = hInstance; // Store instance handle in our global variable
 
    const DWORD style = WS_OVERLAPPEDWINDOW;
-   RECT rc = { 0, 0, 410, 100 };
+   RECT rc = { 0, 0, MainClientWidth, MainClientHeight };
    AdjustWindowRect(&rc, style, TRUE);
 
    HWND hWnd = CreateWindowW(szWindowClass, szTitle, style,
@@ -348,7 +352,7 @@ BOOL InitInstance(HINSTANCE hInstance, int nCmdShow)
    {
       RECT sb;
       GetWindowRect(g_hStatus, &sb);
-      RECT wr = { 0, 0, 410, 100 + (sb.bottom - sb.top) };
+      RECT wr = { 0, 0, MainClientWidth, MainClientHeight + (sb.bottom - sb.top) };
       AdjustWindowRect(&wr, style, TRUE);
       SetWindowPos(hWnd, nullptr, 0, 0, wr.right - wr.left, wr.bottom - wr.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
    }
@@ -575,7 +579,6 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
         {
             std::unique_ptr<std::wstring> state(reinterpret_cast<std::wstring*>(lParam));
             SetDlgItemTextW(hWnd, IDC_RECORD_STATUS, state->c_str());
-            SetDlgItemTextW(hWnd, IDC_RECORD_BUTTON, wParam ? L"Stop Recording" : L"Start Recording");
             g_recordingActive = wParam != 0;
             StatusWindow::SetValue(L"OBS", L"Recording", (wParam ? L"On: " : L"Off: ") + *state);
             StatusWindow::AddEvent(L"OBS", L"Recording " + std::wstring(wParam ? L"on" : L"off") + L": " + *state);
@@ -655,24 +658,6 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
                 LOG_INFO(L"User opened Scenes > Name Scenes");
                 SceneNames::OpenWindow(hWnd);
                 break;
-            case IDC_RECORD_BUTTON:
-                LOG_INFO(L"User clicked the recording button");
-                if (g_recordingActive.value_or(false) && g_obs.IsConnected())
-                {
-                    if (g_stopsAwaitingConfirm.insert("record").second)
-                        ConfirmStop(PendingStop{ "record", "ToggleRecord", L" from the recording button", false });
-                    else
-                        LOG_INFO(L"Recording button ignored: already asking the user to confirm stopping recording");
-                }
-                else if (!g_obs.ToggleRecord())
-                {
-                    LOG_WARN(L"Cannot toggle recording: not connected to OBS");
-                    SetDlgItemTextW(hWnd, IDC_RECORD_STATUS, L"Not connected to OBS.");
-                    StatusWindow::SetValue(L"OBS", L"Last request", L"ToggleRecord from the recording button (not sent: not connected)", true);
-                }
-                else
-                    StatusWindow::SetValue(L"OBS", L"Last request", L"ToggleRecord from the recording button (sent)", true);
-                break;
             case IDM_SHOW_STATUS:
                 if (StatusWindow::IsOpen())
                 {
@@ -700,8 +685,8 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
                             L"Toast Successful Commands", MB_OK | MB_ICONWARNING);
                 }
                 break;
-            case IDC_CLIPS_BUTTON:
-                LOG_INFO(L"User opened the CLIPS Rules window");
+            case IDM_CLIPS_RULES:
+                LOG_INFO(L"User opened Settings > CLIPS Rules");
                 ClipsEngine::OpenEditor(hWnd);
                 break;
             case IDM_HELP_CONTENTS:
@@ -772,6 +757,10 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
         ClipsEngine::Shutdown();
         if (g_hFont)
             DeleteObject(g_hFont);
+        if (g_hVersionFont)
+            DeleteObject(g_hVersionFont);
+        if (g_hUpdatedFont)
+            DeleteObject(g_hUpdatedFont);
         PostQuitMessage(0);
         break;
     default:
@@ -780,29 +769,67 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
     return 0;
 }
 
+// "Last updated: <long date>" from the newer of the exe's creation and last-write times: the updater and the installer
+// create a new OBS-Talk.exe, and a rebuild or repair rewrites it.
+static std::wstring LastUpdatedText()
+{
+    std::wstring path(32768, L'\0');
+    const DWORD n = GetModuleFileNameW(nullptr, path.data(), (DWORD)path.size());
+    path.resize(n < path.size() ? n : 0);
+
+    WIN32_FILE_ATTRIBUTE_DATA data = {};
+    if (path.empty() || !GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &data))
+    {
+        LOG_WARN(L"Could not read the date of OBS-Talk.exe for the main window: " + Logger::Win32Error(GetLastError()));
+        return L"Last updated: unknown";
+    }
+    const FILETIME& latest = CompareFileTime(&data.ftCreationTime, &data.ftLastWriteTime) > 0
+        ? data.ftCreationTime : data.ftLastWriteTime;
+
+    SYSTEMTIME utc = {}, local = {};
+    wchar_t date[128] = {};
+    if (!FileTimeToSystemTime(&latest, &utc) || !SystemTimeToTzSpecificLocalTime(nullptr, &utc, &local) ||
+        !GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_LONGDATE, &local, nullptr, date, (int)std::size(date), nullptr))
+    {
+        LOG_WARN(L"Could not format the date of " + path + L": " + Logger::Win32Error(GetLastError()));
+        return L"Last updated: unknown";
+    }
+    return std::wstring(L"Last updated: ") + date;
+}
+
 void CreateControls(HWND hWnd)
 {
     NONCLIENTMETRICSW ncm = { sizeof(ncm) };
     if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0))
+    {
         g_hFont = CreateFontIndirectW(&ncm.lfMessageFont);
 
-    auto add = [hWnd](LPCWSTR cls, LPCWSTR text, DWORD style, DWORD exStyle, int x, int y, int w, int h, int id)
+        LOGFONTW large = ncm.lfMessageFont;
+        large.lfHeight = ncm.lfMessageFont.lfHeight * 12 / 5;
+        large.lfWeight = FW_SEMIBOLD;
+        g_hVersionFont = CreateFontIndirectW(&large);
+
+        LOGFONTW medium = ncm.lfMessageFont;
+        medium.lfHeight = ncm.lfMessageFont.lfHeight * 3 / 2;
+        g_hUpdatedFont = CreateFontIndirectW(&medium);
+    }
+
+    auto add = [hWnd](LPCWSTR cls, LPCWSTR text, DWORD style, DWORD exStyle, int x, int y, int w, int h, int id, HFONT font)
     {
         HWND ctl = CreateWindowExW(exStyle, cls, text, WS_CHILD | WS_VISIBLE | style,
             x, y, w, h, hWnd, (HMENU)(INT_PTR)id, hInst, nullptr);
-        if (g_hFont)
-            SendMessageW(ctl, WM_SETFONT, (WPARAM)g_hFont, FALSE);
+        if (font)
+            SendMessageW(ctl, WM_SETFONT, (WPARAM)font, FALSE);
         return ctl;
     };
 
-    HWND record = add(L"BUTTON", L"Toggle Recording", WS_TABSTOP | BS_PUSHBUTTON, 0, 15, 15, 180, 36, IDC_RECORD_BUTTON);
-    EnableWindow(record, FALSE);
+    add(L"STATIC", L"Version " _CRT_WIDE(OBSTALK_VERSION_STRING), SS_NOPREFIX, 0, 15, 10, 380, 40, IDC_VERSION_TEXT,
+        g_hVersionFont ? g_hVersionFont : g_hFont);
+    add(L"STATIC", LastUpdatedText().c_str(), SS_NOPREFIX | SS_ENDELLIPSIS, 0, 15, 50, 380, 26, IDC_UPDATED_TEXT,
+        g_hUpdatedFont ? g_hUpdatedFont : g_hFont);
 
-    // Temporary entry point to the CLIPS rules window.
-    add(L"BUTTON", L"CLIPS Rules...", WS_TABSTOP | BS_PUSHBUTTON, 0, 215, 15, 180, 36, IDC_CLIPS_BUTTON);
-
-    add(L"STATIC", L"Recording:", 0, 0, 15, 66, 70, 20, IDC_STATIC);
-    add(L"STATIC", L"Not connected to OBS", SS_NOPREFIX | SS_ENDELLIPSIS, 0, 90, 66, 305, 20, IDC_RECORD_STATUS);
+    add(L"STATIC", L"Recording:", 0, 0, 15, 88, 70, 20, IDC_STATIC, g_hFont);
+    add(L"STATIC", L"Not connected to OBS", SS_NOPREFIX | SS_ENDELLIPSIS, 0, 90, 88, 305, 20, IDC_RECORD_STATUS, g_hFont);
 
     // OBS connection progress and errors are shown here by ObsConnection.
     g_hStatus = CreateWindowExW(0, STATUSCLASSNAMEW, L"Starting...", WS_CHILD | WS_VISIBLE | SBARS_SIZEGRIP,
@@ -814,12 +841,10 @@ void CreateControls(HWND hWnd)
 void UpdateConnectionUi(HWND hWnd)
 {
     const bool connected = ObsConnection::CurrentState() == ObsWebSocket::ConnectionState::Connected;
-    EnableWindow(GetDlgItem(hWnd, IDC_RECORD_BUTTON), connected);
     if (!connected)
     {
         g_recordingActive.reset();
         g_streamingActive.reset();
-        SetDlgItemTextW(hWnd, IDC_RECORD_BUTTON, L"Toggle Recording");
         SetDlgItemTextW(hWnd, IDC_RECORD_STATUS, L"Not connected to OBS");
         ClipsEngine::SetStateFact(L"obs-recording", L"");
         ClipsEngine::SetStateFact(L"obs-streaming", L"");

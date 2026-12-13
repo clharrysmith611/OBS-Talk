@@ -1,8 +1,9 @@
 # Releasing an OBS-Talk update
 
 OBS-Talk checks the latest release of https://github.com/clharrysmith611/OBS-Talk when it starts
-(Release builds) and from **Help > Check for Updates**. If the release is newer, it offers to
-download `OBS-Talk.exe`, verifies it against `OBS-Talk.exe.sha256`, replaces itself and restarts.
+(Release builds) and from **Help > Check for Updates**. If the release is newer, it installs it
+without asking: a dialog in the middle of the screen shows the old and new versions for 2 seconds,
+then it downloads `OBS-Talk.exe`, verifies it against `OBS-Talk.exe.sha256`, replaces itself and restarts.
 
 ## Publish a new version
 

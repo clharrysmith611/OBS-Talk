@@ -42,6 +42,8 @@ namespace
 	constexpr wchar_t kDownloadPrefix[] = L"OBS-Talk-update-";
 	constexpr size_t kMaxApiResponse = 4 * 1024 * 1024;
 	constexpr ULONGLONG kMaxDownload = 256ull * 1024 * 1024;
+	// The update dialog says what is happening for this long before the download (about a second) starts.
+	constexpr DWORD kStartDelayMs = 2000;
 
 	struct ReleaseInfo
 	{
@@ -60,9 +62,11 @@ namespace
 	{
 		std::atomic<ULONGLONG> received{ 0 };
 		std::atomic<ULONGLONG> total{ 0 };
+		std::atomic<bool> started{ false };   // the start delay is over and the download is running
 		std::atomic<bool> done{ false };
 		bool ok = false;            // written by the download thread before 'done' is set
 		std::wstring error;
+		std::wstring versions;      // UI thread only: "Updating from version A to version B."
 		bool closing = false;       // UI thread only
 	};
 
@@ -679,6 +683,16 @@ namespace
 	{
 		LOG_INFO(L"Download thread started: " + url + L" -> " + path);
 		state->total = expectedSize;
+		for (DWORD waited = 0; waited < kStartDelayMs && !g_cancel; waited += 100)
+			Sleep(100);
+		if (g_cancel)
+		{
+			state->error = L"Cancelled";
+			LOG_INFO(L"Update download cancelled before it started");
+			state->done = true;
+			return;
+		}
+		state->started = true;
 		HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
 		if (file == INVALID_HANDLE_VALUE)
 		{
@@ -743,7 +757,7 @@ namespace
 		LOG_DEBUG(L"Download thread exiting");
 	}
 
-	HRESULT CALLBACK DownloadDialogCallback(HWND hDlg, UINT msg, WPARAM, LPARAM, LONG_PTR refData)
+	HRESULT CALLBACK DownloadDialogCallback(HWND hDlg, UINT msg, WPARAM wParam, LPARAM, LONG_PTR refData)
 	{
 		auto state = reinterpret_cast<DownloadState*>(refData);
 		if (msg == TDN_CREATED)
@@ -759,24 +773,38 @@ namespace
 				}
 				return S_OK;
 			}
-			const ULONGLONG received = state->received, total = state->total;
-			wchar_t text[128];
-			if (total)
+			std::wstring text = state->versions + L"\n";
+			if (!state->started)
 			{
-				SendMessageW(hDlg, TDM_SET_PROGRESS_BAR_POS, (WPARAM)(received * 1000 / total), 0);
-				swprintf_s(text, L"%.1f MB of %.1f MB", received / 1048576.0, total / 1048576.0);
+				// wParam is the time in ms since the dialog was created.
+				const DWORD elapsed = (DWORD)wParam;
+				const DWORD seconds = elapsed < kStartDelayMs ? (kStartDelayMs - elapsed + 999) / 1000 : 1;
+				text += L"Starting in " + std::to_wstring(seconds) + (seconds == 1 ? L" second..." : L" seconds...");
 			}
 			else
-				swprintf_s(text, L"%.1f MB", received / 1048576.0);
-			SendMessageW(hDlg, TDM_UPDATE_ELEMENT_TEXT, TDE_CONTENT, (LPARAM)text);
+			{
+				const ULONGLONG received = state->received, total = state->total;
+				wchar_t progress[128];
+				if (total)
+				{
+					SendMessageW(hDlg, TDM_SET_PROGRESS_BAR_POS, (WPARAM)(received * 1000 / total), 0);
+					swprintf_s(progress, L"Downloading: %.1f MB of %.1f MB", received / 1048576.0, total / 1048576.0);
+				}
+				else
+					swprintf_s(progress, L"Downloading: %.1f MB", received / 1048576.0);
+				text += progress;
+			}
+			SendMessageW(hDlg, TDM_UPDATE_ELEMENT_TEXT, TDE_CONTENT, (LPARAM)text.c_str());
 		}
 		return S_OK;
 	}
 
-	// Downloads and verifies the new exe with a progress dialog. Returns false if it failed or was cancelled.
+	// Shows the update dialog in the middle of the screen, waits kStartDelayMs so the user can read it, then
+	// downloads and verifies the new exe. Returns false if it failed or was cancelled.
 	bool Download(const ReleaseInfo& info, const std::wstring& path)
 	{
 		DownloadState state;
+		state.versions = L"Updating from version " + CurrentVersion() + L" to version " + info.version + L".";
 		if (g_thread.joinable())
 			g_thread.join();
 		g_cancel = false;
@@ -790,14 +818,27 @@ namespace
 			return false;
 		}
 
-		const std::wstring title = L"Downloading OBS-Talk " + info.version;
+		const std::wstring title = L"Updating OBS-Talk to version " + info.version;
+		const std::wstring content = state.versions + L"\nStarting in " + std::to_wstring(kStartDelayMs / 1000) + L" seconds...";
+		std::wstring notes = info.notes;
+		if (notes.size() > 3000)
+			notes = notes.substr(0, 3000) + L"\n...";
 		TASKDIALOGCONFIG config = { sizeof(config) };
 		config.hwndParent = g_hWnd;
-		config.dwFlags = TDF_SHOW_PROGRESS_BAR | TDF_CALLBACK_TIMER | TDF_POSITION_RELATIVE_TO_WINDOW;
+		// Without TDF_POSITION_RELATIVE_TO_WINDOW the dialog is centered on the monitor.
+		config.dwFlags = TDF_SHOW_PROGRESS_BAR | TDF_CALLBACK_TIMER;
 		config.dwCommonButtons = TDCBF_CANCEL_BUTTON;
 		config.pszWindowTitle = L"OBS-Talk Update";
+		config.pszMainIcon = TD_INFORMATION_ICON;
 		config.pszMainInstruction = title.c_str();
-		config.pszContent = L"Starting download...";
+		config.pszContent = content.c_str();
+		config.pszFooter = L"OBS-Talk restarts by itself when the update is installed.";
+		if (!notes.empty())
+		{
+			config.pszExpandedInformation = notes.c_str();
+			config.pszExpandedControlText = L"Hide what's new";
+			config.pszCollapsedControlText = L"What's new";
+		}
 		config.pfCallback = DownloadDialogCallback;
 		config.lpCallbackData = (LONG_PTR)&state;
 		HRESULT hr = TaskDialogIndirect(&config, nullptr, nullptr, nullptr);
@@ -822,39 +863,6 @@ namespace
 		}
 		DeleteFileW(path.c_str());
 		return false;
-	}
-
-	bool AskToInstall(const ReleaseInfo& info)
-	{
-		const std::wstring instruction = L"OBS-Talk " + info.version + L" is available";
-		const std::wstring content = L"You have version " + CurrentVersion() +
-			L". Download and install the update now? OBS-Talk will restart.";
-		std::wstring notes = info.notes;
-		if (notes.size() > 3000)
-			notes = notes.substr(0, 3000) + L"\n...";
-
-		TASKDIALOGCONFIG config = { sizeof(config) };
-		config.hwndParent = g_hWnd;
-		config.dwFlags = TDF_POSITION_RELATIVE_TO_WINDOW;
-		config.dwCommonButtons = TDCBF_YES_BUTTON | TDCBF_NO_BUTTON;
-		config.pszWindowTitle = L"OBS-Talk Update";
-		config.pszMainIcon = TD_INFORMATION_ICON;
-		config.pszMainInstruction = instruction.c_str();
-		config.pszContent = content.c_str();
-		if (!notes.empty())
-		{
-			config.pszExpandedInformation = notes.c_str();
-			config.pszExpandedControlText = L"Hide what's new";
-			config.pszCollapsedControlText = L"What's new";
-		}
-		int button = IDNO;
-		HRESULT hr = TaskDialogIndirect(&config, &button, nullptr, nullptr);
-		if (FAILED(hr))
-		{
-			LOG_ERROR(L"Could not show the update prompt: " + Logger::HResult(hr));
-			return false;
-		}
-		return button == IDYES;
 	}
 
 	void Install(const ReleaseInfo& info)
@@ -911,7 +919,7 @@ namespace
 		DestroyWindow(g_hWnd);
 	}
 
-	// Reports the check result and, if the user agrees, downloads and installs the update.
+	// Reports the check result and installs a newer version straight away (the user is not asked).
 	void HandleCheckResult(const ReleaseInfo& info, bool interactive)
 	{
 		if (!info.ok)
@@ -935,12 +943,7 @@ namespace
 			return;
 		}
 
-		if (!AskToInstall(info))
-		{
-			LOG_INFO(L"User chose not to install update " + info.version + L" now");
-			return;
-		}
-		LOG_INFO(L"User chose to install update " + info.version);
+		LOG_INFO(L"Installing update " + info.version + L" without asking (version " + CurrentVersion() + L" is running)");
 		Install(info);
 	}
 }
