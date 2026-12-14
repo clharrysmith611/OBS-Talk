@@ -76,6 +76,17 @@ public:
 	// and whenever one of them is muted or unmuted.
 	std::function<void(const std::wstring& sceneName, const std::vector<AudioSource>& sources)> OnAudioSources;
 
+	struct MediaSource
+	{
+		std::wstring name;   // the OBS input name
+		std::wstring kind;   // its inputKind, e.g. ffmpeg_source (Media Source), vlc_source or slideshow
+		std::wstring state;  // playing, paused, stopped, ended, opening, buffering, error or none
+	};
+	// The media inputs (inputs OBS can play, pause and stop: Media Source, VLC Video Source, Image Slide Show, ...) in the
+	// current program scene, including its nested scenes and groups. Sent after every scan of the scene (with the audio
+	// sources) and whenever one of them starts or ends playing or is played, paused, stopped or restarted.
+	std::function<void(const std::wstring& sceneName, const std::vector<MediaSource>& sources)> OnMediaSources;
+
 	ObsWebSocket() = default;
 	~ObsWebSocket();
 
@@ -104,14 +115,22 @@ private:
 	void CloseHandles();
 	void ReportState(ConnectionState state, const std::wstring& message);
 
-	// Audio source scan of the current program scene. Runs on the worker thread only (started from responses and
-	// events), so its state needs no lock.
+	// Audio and media source scan of the current program scene. Runs on the worker thread only (started from responses
+	// and events), so its state needs no lock.
 	void StartAudioScan(const std::string& sceneName, const char* reason);
-	void SendAudioScanRequest(const std::string& requestType, const nlohmann::json& requestData, const std::string& name, bool global);
+	void SendAudioScanRequest(const std::string& requestType, const nlohmann::json& requestData, const std::string& name, bool global,
+							  const std::string& kind = {});
 	// Handles a response to a request sent by the scan; false when the response is for another request.
 	bool HandleAudioScanResponse(const std::string& requestId, bool succeeded, const nlohmann::json& data);
 	void HandleAudioScanItems(const nlohmann::json& data);
 	void PublishAudioSources();
+
+	// Media sources found by the scan: their play state is kept up to date from the media input events.
+	void FinishMediaScan();
+	void RefreshMediaState(const std::string& input, const char* reason);
+	// Handles a response to a GetMediaInputStatus sent by RefreshMediaState; false when it is for another request.
+	bool HandleMediaStatusResponse(const std::string& requestId, bool succeeded, const nlohmann::json& data);
+	void PublishMediaSources();
 
 	// Source scan of every scene in the last scene list (GetSceneItemList, then GetGroupSceneItemList for every group),
 	// for OnSceneSources. Runs on the worker thread only, like the audio scan.
@@ -146,6 +165,7 @@ private:
 		std::string name;  // scene, group or input name
 		bool global = false;
 		uint64_t scan = 0;
+		std::string kind;  // the inputKind of the input (GetMediaInputStatus)
 	};
 	std::map<std::string, AudioScanRequest> m_audioRequests;  // requestId -> scan request waiting for its response
 	uint64_t m_audioScan = 0;                // number of the latest scan; responses to older scans are dropped
@@ -156,6 +176,18 @@ private:
 	std::set<std::string> m_audioInputsSeen; // inputs the latest scan asked about
 	std::vector<std::string> m_audioOrder;   // inputs with audio, in the order they were asked about
 	std::map<std::string, std::pair<bool, bool>> m_audioMuted;  // input with audio -> (muted, global)
+
+	struct MediaInfo
+	{
+		std::string kind;
+		std::string state;  // playing, paused, stopped, ended, opening, buffering, error or none
+	};
+	std::vector<std::string> m_mediaAsked;              // inputs that answered GetMediaInputStatus in the latest scan, in order
+	std::map<std::string, MediaInfo> m_mediaAnswers;    // their inputKind and media state
+	std::map<std::string, long long> m_inputCaps;       // input -> inputKindCaps from GetInputList (newer obs-websocket only)
+	std::vector<std::string> m_mediaOrder;              // media inputs of the latest finished scan, in order
+	std::map<std::string, MediaInfo> m_media;           // media input -> its kind and current state
+	std::map<std::string, std::string> m_mediaStatusRequests;  // requestId -> media input whose state is being refreshed
 
 	std::thread m_thread;
 	std::mutex m_handleMutex;  // guards the handles below and serializes sends

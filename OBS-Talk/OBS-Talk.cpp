@@ -48,6 +48,7 @@
 #define WM_APP_OBS_AUDIO_SOURCES    (WM_APP + 13)   // lParam is a heap-allocated AudioSourcesUpdate
 #define WM_APP_OBS_SCENE_SOURCES    (WM_APP + 14)   // lParam is a heap-allocated std::map<std::wstring, std::vector<ObsWebSocket::SceneSource>>
 #define WM_APP_OBS_SCENE_ITEM_ENABLED (WM_APP + 15) // lParam is a heap-allocated SceneItemEnabledUpdate
+#define WM_APP_OBS_MEDIA_SOURCES    (WM_APP + 16)   // lParam is a heap-allocated MediaSourcesUpdate
 
 constexpr UINT_PTR ObsStatusTimer = 1;
 
@@ -79,12 +80,22 @@ std::vector<ObsWebSocket::AudioSource> g_audioSources;
 // commands; empty while not connected.
 std::wstring g_currentScene;
 std::map<std::wstring, std::vector<ObsWebSocket::SceneSource>> g_sceneSources;
+// The media sources of the current scene and their play state from OBS, for the media commands; empty while not connected.
+std::wstring g_mediaScene;
+std::vector<ObsWebSocket::MediaSource> g_mediaSources;
 
 // The audio sources of a scene, posted by the ObsWebSocket worker thread.
 struct AudioSourcesUpdate
 {
     std::wstring scene;
     std::vector<ObsWebSocket::AudioSource> sources;
+};
+
+// The media sources of a scene, posted by the ObsWebSocket worker thread.
+struct MediaSourcesUpdate
+{
+    std::wstring scene;
+    std::vector<ObsWebSocket::MediaSource> sources;
 };
 
 // A source in a scene or group was enabled or disabled, posted by the ObsWebSocket worker thread.
@@ -311,6 +322,77 @@ static void PublishSceneItems()
     }
     ClipsEngine::SetStateFacts(L"obs-scene-item", itemFacts);
     ClipsEngine::SetStateFacts(L"obs-scene-source", sourceFacts);
+}
+
+// Gives the CLIPS rules the media sources of the current scene (Media Source, VLC Video Source, Image Slide Show and
+// any other input OBS can play), so they can be played, paused, stopped and restarted by name:
+// (obs-media-source "OBS input name" "spoken name") for each spoken name (SceneNames::SourceSpokenNames, normalized like
+// heard speech, also with its numbers in words) and (obs-media-state "OBS input name" playing|paused|stopped|ended|
+// opening|buffering|error|none). A spoken name used by two sources belongs to the first one.
+static void PublishMediaSources(const std::wstring& scene, const std::vector<ObsWebSocket::MediaSource>& sources)
+{
+    bool listChanged = scene != g_mediaScene || sources.size() != g_mediaSources.size();
+    for (const auto& s : sources)
+    {
+        const auto old = std::find_if(g_mediaSources.begin(), g_mediaSources.end(),
+            [&](const ObsWebSocket::MediaSource& o) { return o.name == s.name; });
+        if (old == g_mediaSources.end())
+            listChanged = true;
+        else if (old->state != s.state)
+        {
+            LOG_INFO(L"Media source \"" + s.name + L"\" is now " + s.state);
+            StatusWindow::AddEvent(L"OBS", L"Media source \"" + s.name + L"\" " + s.state);
+        }
+    }
+    g_mediaScene = scene;
+    g_mediaSources = sources;
+
+    std::vector<std::wstring> sourceFacts, stateFacts;
+    std::map<std::wstring, std::wstring> owners;  // spoken name -> OBS input name
+    auto addName = [&](const std::wstring& spoken, const std::wstring& source)
+    {
+        const auto [it, added] = owners.emplace(spoken, source);
+        if (!added)
+        {
+            if (it->second != source && listChanged)
+                LOG_WARN(L"The spoken name \"" + spoken + L"\" of media source \"" + source + L"\" is also a name of \"" +
+                         it->second + L"\"; saying it plays or stops \"" + it->second + L"\"");
+            return;
+        }
+        sourceFacts.push_back(L"(obs-media-source " + ClipsEngine::StringLiteral(source) + L" " + ClipsEngine::StringLiteral(spoken) + L")");
+    };
+    std::wstring list;
+    for (const auto& s : sources)
+    {
+        stateFacts.push_back(L"(obs-media-state " + ClipsEngine::StringLiteral(s.name) + L" " + (s.state.empty() ? L"none" : s.state) + L")");
+        list += (list.empty() ? L"" : L", ") + s.name + L" (" + s.state + L")";
+        for (const std::wstring& name : SceneNames::SourceSpokenNames(s.name))
+        {
+            const std::wstring spoken = ClipsEngine::NormalizePhrase(name);
+            if (spoken.empty())
+            {
+                if (listChanged)
+                    LOG_WARN(L"The spoken name \"" + name + L"\" of media source \"" + s.name + L"\" has no letters or digits; it cannot be said");
+                continue;
+            }
+            addName(spoken, s.name);
+            addName(SceneNames::NumbersInWords(spoken), s.name);
+        }
+    }
+
+    if (listChanged)
+    {
+        LOG_INFO(L"Giving the rules " + std::to_wstring(sourceFacts.size()) + L" spoken name(s) for " +
+                 std::to_wstring(sources.size()) + L" media source(s) of scene \"" + scene + L"\"");
+        StatusWindow::AddEvent(L"OBS", L"Media sources in scene \"" + scene + L"\": " +
+                               (list.empty() ? std::wstring(L"none") : list));
+    }
+    StatusWindow::SetValue(L"Media", L"Sources", std::to_wstring(sources.size()) + L" in \"" + scene + L"\"" +
+                           (list.empty() ? L"" : L": " + list), true);
+    StatusWindow::SetValue(L"Media", L"Play by name", std::to_wstring(sourceFacts.size()) + L" spoken name(s) for " +
+                           std::to_wstring(sources.size()) + L" source(s)", true);
+    ClipsEngine::SetStateFacts(L"obs-media-state", stateFacts);
+    ClipsEngine::SetStateFacts(L"obs-media-source", sourceFacts);
 }
 
 // Updates the enabled state of a scene item from the SceneItemEnableStateChanged event. A group's sources are listed
@@ -673,6 +755,16 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
                 delete payload;
             }
         };
+        g_obs.OnMediaSources = [hWnd](const std::wstring& sceneName, const std::vector<ObsWebSocket::MediaSource>& sources)
+        {
+            if (g_closing) return;
+            auto payload = new MediaSourcesUpdate{ sceneName, sources };
+            if (!PostMessageW(hWnd, WM_APP_OBS_MEDIA_SOURCES, 0, (LPARAM)payload))
+            {
+                LOG_WARN(L"Posting the media sources to the main window failed: " + Logger::Win32Error(GetLastError()));
+                delete payload;
+            }
+        };
         g_obs.OnSceneSources = [hWnd](const std::map<std::wstring, std::vector<ObsWebSocket::SceneSource>>& sources)
         {
             if (g_closing) return;
@@ -696,13 +788,15 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
         SetToastCheck(hWnd, Toast::IsEnabled());
         StatusWindow::SetValue(L"Toast", L"Command toasts", Toast::IsEnabled() ? L"On" : L"Off");
         SceneNames::SetSceneListRequester([] { return g_obs.GetSceneList(); });
-        // New spoken source names change the names the audio mute and source enable commands listen for.
+        // New spoken source names change the names the audio mute, source enable and media commands listen for.
         SceneNames::SetOnSourceNamesChanged([]
         {
             if (ObsConnection::CurrentState() != ObsWebSocket::ConnectionState::Connected)
                 return;
             if (!g_audioScene.empty())
                 PublishAudioSources(g_audioScene, g_audioSources);
+            if (!g_mediaScene.empty())
+                PublishMediaSources(g_mediaScene, g_mediaSources);
             PublishSceneItems();
         });
         StatusWindow::SetValue(L"Scenes", L"Spoken names", SceneNames::Summary());
@@ -862,6 +956,15 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
                 PublishAudioSources(update->scene, update->sources);
             else
                 LOG_DEBUG(L"Ignored the audio sources of scene \"" + update->scene + L"\": not connected to OBS");
+        }
+        break;
+    case WM_APP_OBS_MEDIA_SOURCES:
+        {
+            std::unique_ptr<MediaSourcesUpdate> update(reinterpret_cast<MediaSourcesUpdate*>(lParam));
+            if (ObsConnection::CurrentState() == ObsWebSocket::ConnectionState::Connected)
+                PublishMediaSources(update->scene, update->sources);
+            else
+                LOG_DEBUG(L"Ignored the media sources of scene \"" + update->scene + L"\": not connected to OBS");
         }
         break;
     case WM_APP_OBS_REQUEST_DONE:
@@ -1164,6 +1267,10 @@ void UpdateConnectionUi(HWND hWnd)
         g_sceneSources.clear();
         ClipsEngine::SetStateFact(L"obs-scene-source", L"");
         ClipsEngine::SetStateFact(L"obs-scene-item", L"");
+        g_mediaScene.clear();
+        g_mediaSources.clear();
+        ClipsEngine::SetStateFact(L"obs-media-source", L"");
+        ClipsEngine::SetStateFact(L"obs-media-state", L"");
         StatusWindow::SetValue(L"OBS", L"Recording", L"Unknown (not connected)");
         StatusWindow::SetValue(L"OBS", L"Streaming", L"Unknown (not connected)");
         StatusWindow::SetValue(L"Scenes", L"Current scene", L"Unknown (not connected)");
@@ -1171,6 +1278,8 @@ void UpdateConnectionUi(HWND hWnd)
         StatusWindow::SetValue(L"Audio", L"Mute by name", L"Waiting for the audio sources from OBS");
         StatusWindow::SetValue(L"Sources", L"In current scene", L"Unknown (not connected)");
         StatusWindow::SetValue(L"Sources", L"Enable by name", L"Waiting for the sources from OBS");
+        StatusWindow::SetValue(L"Media", L"Sources", L"Unknown (not connected)");
+        StatusWindow::SetValue(L"Media", L"Play by name", L"Waiting for the media sources from OBS");
     }
 }
 

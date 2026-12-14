@@ -252,6 +252,27 @@ std::wstring CommandText(const std::string& requestType, const std::string& json
 			data["sceneItemEnabled"].get<bool>();
 		return kCheckMark + std::wstring(enabled ? L"Source Enabled" : L"Source Disabled");
 	}
+	if (requestType == "TriggerMediaInputAction")
+	{
+		static const std::pair<const char*, const wchar_t*> kActions[] = {
+			{ "OBS_WEBSOCKET_MEDIA_INPUT_ACTION_PLAY",     L"Playing" },
+			{ "OBS_WEBSOCKET_MEDIA_INPUT_ACTION_PAUSE",    L"Paused" },
+			{ "OBS_WEBSOCKET_MEDIA_INPUT_ACTION_STOP",     L"Stopped" },
+			{ "OBS_WEBSOCKET_MEDIA_INPUT_ACTION_RESTART",  L"Playing" },
+			{ "OBS_WEBSOCKET_MEDIA_INPUT_ACTION_NEXT",     L"Next" },
+			{ "OBS_WEBSOCKET_MEDIA_INPUT_ACTION_PREVIOUS", L"Previous" },
+		};
+		const nlohmann::json data = nlohmann::json::parse(jsonData, nullptr, false);
+		const std::string action = data.is_object() && data.contains("mediaAction") && data["mediaAction"].is_string()
+			? data["mediaAction"].get<std::string>() : std::string();
+		std::wstring verb;
+		for (const auto& a : kActions)
+			if (action == a.first)
+				verb = a.second;
+		if (data.is_object() && data.contains("inputName") && data["inputName"].is_string())
+			return kCheckMark + ((verb.empty() ? L"Media" : verb) + L": " + FromUtf8(data["inputName"].get<std::string>()));
+		return kCheckMark + (L"Media " + (verb.empty() ? std::wstring(L"Action") : verb));
+	}
 	return kCheckMark + SplitWords(requestType);
 }
 

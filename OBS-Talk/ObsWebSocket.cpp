@@ -13,6 +13,7 @@
 #include <wincrypt.h>
 
 #include <algorithm>
+#include <cctype>
 #include <vector>
 
 #pragma comment(lib, "winhttp.lib")
@@ -37,6 +38,10 @@ namespace
 	constexpr int EventSubscriptionInputs = 1 << 3;   // InputMuteStateChanged, InputCreated, InputRemoved, InputNameChanged, ...
 	constexpr int EventSubscriptionOutputs = 1 << 6;  // RecordStateChanged, StreamStateChanged, ...
 	constexpr int EventSubscriptionSceneItems = 1 << 7;  // SceneItemCreated, SceneItemRemoved, ...
+	constexpr int EventSubscriptionMediaInputs = 1 << 8;  // MediaInputPlaybackStarted, MediaInputPlaybackEnded, MediaInputActionTriggered
+
+	// OBS_SOURCE_CONTROLLABLE_MEDIA in OBS's source output flags (inputKindCaps): the input can be played, paused and stopped.
+	constexpr long long ControllableMediaCap = 1LL << 13;
 
 	constexpr USHORT CloseCodeAuthenticationFailed = 4009;
 
@@ -119,6 +124,29 @@ namespace
 		if (state == "OBS_WEBSOCKET_OUTPUT_RESUMED") return L"Recording";
 		return Utf8ToWide(state);
 	}
+
+	// The mediaState of a GetMediaInputStatus response in lowercase without its prefix: OBS_MEDIA_STATE_PLAYING ->
+	// "playing". Inputs that cannot play media answer OBS_MEDIA_STATE_NONE ("none").
+	std::string MediaStateName(const json& data)
+	{
+		std::string state = StringMember(data, "mediaState");
+		const std::string prefix = "OBS_MEDIA_STATE_";
+		if (state.compare(0, prefix.size(), prefix) == 0)
+			state.erase(0, prefix.size());
+		std::transform(state.begin(), state.end(), state.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+		return state.empty() ? "none" : state;
+	}
+
+	// Whether an inputKind is one of OBS's own media inputs: Media Source, VLC Video Source or Image Slide Show.
+	// Versioned kinds such as slideshow_v2 end in _v and a number.
+	bool IsMediaKind(std::string kind)
+	{
+		const size_t v = kind.rfind("_v");
+		if (v != std::string::npos && v + 2 < kind.size() &&
+			std::all_of(kind.begin() + v + 2, kind.end(), [](unsigned char c) { return std::isdigit(c) != 0; }))
+			kind.erase(v);
+		return kind == "ffmpeg_source" || kind == "vlc_source" || kind == "slideshow";
+	}
 }
 
 ObsWebSocket::~ObsWebSocket()
@@ -197,6 +225,12 @@ void ObsWebSocket::Run(std::wstring host, INTERNET_PORT port, std::string passwo
 	m_audioInputsSeen.clear();
 	m_audioOrder.clear();
 	m_audioMuted.clear();
+	m_mediaAsked.clear();
+	m_mediaAnswers.clear();
+	m_inputCaps.clear();
+	m_mediaOrder.clear();
+	m_media.clear();
+	m_mediaStatusRequests.clear();
 	ReportState(ConnectionState::Connecting, L"Connecting to " + host + L":" + std::to_wstring(port) + L"...");
 
 	std::wstring error;
@@ -361,7 +395,7 @@ void ObsWebSocket::HandleMessage(const json& msg, const std::string& password)
 		json identify = {
 			{ "rpcVersion", RpcVersion },
 			{ "eventSubscriptions", EventSubscriptionConfig | EventSubscriptionScenes | EventSubscriptionInputs |
-									 EventSubscriptionOutputs | EventSubscriptionSceneItems },
+									 EventSubscriptionOutputs | EventSubscriptionSceneItems | EventSubscriptionMediaInputs },
 		};
 		if (d.contains("authentication"))
 		{
@@ -477,6 +511,29 @@ void ObsWebSocket::HandleMessage(const json& msg, const std::string& password)
 		{
 			// Sent many times a second while a volume slider is dragged; not logged.
 		}
+		else if (eventType == "MediaInputPlaybackStarted" || eventType == "MediaInputPlaybackEnded")
+		{
+			const std::string input = StringMember(d.value("eventData", json::object()), "inputName");
+			const std::string state = eventType == "MediaInputPlaybackStarted" ? "playing" : "ended";
+			LOG_INFO("Media input \"" + input + "\" " + (state == "playing" ? "started playing" : "ended"));
+			const auto answer = m_mediaAnswers.find(input);
+			if (answer != m_mediaAnswers.end())
+				answer->second.state = state;
+			const auto media = m_media.find(input);
+			if (media != m_media.end() && media->second.state != state)
+			{
+				media->second.state = state;
+				PublishMediaSources();
+			}
+		}
+		else if (eventType == "MediaInputActionTriggered")
+		{
+			// Played, paused, stopped, restarted, next or previous (from OBS-Talk, OBS or anything else): ask for the new state.
+			const json data = d.value("eventData", json::object());
+			const std::string input = StringMember(data, "inputName");
+			LOG_INFO("Media input \"" + input + "\" action " + StringMember(data, "mediaAction"));
+			RefreshMediaState(input, "a media action was triggered");
+		}
 		else if (eventType == "SceneCreated" || eventType == "SceneRemoved" || eventType == "SceneNameChanged" ||
 				 eventType == "SceneListChanged" || eventType == "CurrentSceneCollectionChanged")
 		{
@@ -497,7 +554,8 @@ void ObsWebSocket::HandleMessage(const json& msg, const std::string& password)
 		const json data = d.value("responseData", json::object());
 
 		if (HandleAudioScanResponse(StringMember(d, "requestId"), status.value("result", false), data) ||
-			HandleSourceScanResponse(StringMember(d, "requestId"), status.value("result", false), data))
+			HandleSourceScanResponse(StringMember(d, "requestId"), status.value("result", false), data) ||
+			HandleMediaStatusResponse(StringMember(d, "requestId"), status.value("result", false), data))
 			break;
 
 		if (!status.value("result", false))
@@ -630,6 +688,8 @@ void ObsWebSocket::ReportState(ConnectionState state, const std::wstring& messag
 // Finds the inputs with audio in a scene: GetSceneItemList for the scene and for every nested scene,
 // GetGroupSceneItemList for every group, GetSpecialInputs for the global audio devices, then GetInputMute for every
 // input (it fails for inputs without audio). OnAudioSources is called when every response has arrived.
+// The same scan finds the media inputs of the scene: GetMediaInputStatus for every input in it and GetInputList for
+// the inputKindCaps of every input; OnMediaSources is called with OnAudioSources.
 void ObsWebSocket::StartAudioScan(const std::string& sceneName, const char* reason)
 {
 	if (sceneName.empty()) return;
@@ -641,19 +701,24 @@ void ObsWebSocket::StartAudioScan(const std::string& sceneName, const char* reas
 	m_audioInputsSeen.clear();
 	m_audioOrder.clear();
 	m_audioMuted.clear();
-	LOG_INFO("Scanning the audio sources of scene \"" + sceneName + "\" (" + reason + ")");
+	m_mediaAsked.clear();
+	m_mediaAnswers.clear();
+	m_inputCaps.clear();
+	LOG_INFO("Scanning the audio and media sources of scene \"" + sceneName + "\" (" + reason + ")");
 	SendAudioScanRequest("GetSceneItemList", json{ { "sceneName", sceneName } }, sceneName, false);
 	SendAudioScanRequest("GetSpecialInputs", nullptr, "", true);
+	SendAudioScanRequest("GetInputList", nullptr, "", false);
 	if (m_audioPending == 0)
 		LOG_WARN("Could not scan the audio sources of scene \"" + sceneName + "\": no request was sent");
 }
 
-void ObsWebSocket::SendAudioScanRequest(const std::string& requestType, const json& requestData, const std::string& name, bool global)
+void ObsWebSocket::SendAudioScanRequest(const std::string& requestType, const json& requestData, const std::string& name, bool global,
+										const std::string& kind)
 {
 	std::string requestId;
 	if (!SendRequest(requestType, requestData, &requestId))
 		return;
-	m_audioRequests[requestId] = AudioScanRequest{ requestType, name, global, m_audioScan };
+	m_audioRequests[requestId] = AudioScanRequest{ requestType, name, global, m_audioScan, kind };
 	++m_audioPending;
 }
 
@@ -681,9 +746,31 @@ bool ObsWebSocket::HandleAudioScanResponse(const std::string& requestId, bool su
 		else
 			LOG_DEBUG("Input \"" + request.name + "\" has no audio");
 	}
+	else if (request.requestType == "GetMediaInputStatus")
+	{
+		if (succeeded)
+		{
+			m_mediaAsked.push_back(request.name);
+			m_mediaAnswers[request.name] = MediaInfo{ request.kind, MediaStateName(data) };
+		}
+		else
+			LOG_DEBUG("GetMediaInputStatus failed for input \"" + request.name + "\"");
+	}
 	else if (!succeeded)
 		LOG_WARN(request.requestType + (request.name.empty() ? std::string() : " for \"" + request.name + "\"") +
 				 " failed while scanning the audio sources");
+	else if (request.requestType == "GetInputList")
+	{
+		// inputKindCaps is only sent by newer obs-websocket versions; without it media inputs are found by their kind.
+		const json inputs = data.value("inputs", json::array());
+		if (inputs.is_array())
+			for (const json& input : inputs)
+			{
+				const std::string name = StringMember(input, "inputName");
+				if (!name.empty() && input.contains("inputKindCaps") && input["inputKindCaps"].is_number_integer())
+					m_inputCaps[name] = input["inputKindCaps"].get<long long>();
+			}
+	}
 	else if (request.requestType == "GetSpecialInputs")
 	{
 		for (const char* key : { "desktop1", "desktop2", "mic1", "mic2", "mic3", "mic4" })
@@ -701,12 +788,13 @@ bool ObsWebSocket::HandleAudioScanResponse(const std::string& requestId, bool su
 		m_audioPending = 0;
 		m_audioScanDone = true;
 		PublishAudioSources();
+		FinishMediaScan();
 	}
 	return true;
 }
 
 // A GetSceneItemList or GetGroupSceneItemList response: looks into nested scenes and groups, and asks every input
-// whether it is muted.
+// whether it is muted and what its media state is.
 void ObsWebSocket::HandleAudioScanItems(const json& data)
 {
 	const json items = data.value("sceneItems", json::array());
@@ -730,7 +818,10 @@ void ObsWebSocket::HandleAudioScanItems(const json& data)
 				SendAudioScanRequest("GetSceneItemList", json{ { "sceneName", name } }, name, false);
 		}
 		else if (m_audioInputsSeen.insert(name).second)
+		{
 			SendAudioScanRequest("GetInputMute", json{ { "inputName", name } }, name, false);
+			SendAudioScanRequest("GetMediaInputStatus", json{ { "inputName", name } }, name, false, StringMember(item, "inputKind"));
+		}
 	}
 }
 
@@ -753,6 +844,88 @@ void ObsWebSocket::PublishAudioSources()
 			 (names.empty() ? std::string() : ": " + names));
 	if (OnAudioSources)
 		OnAudioSources(Utf8ToWide(m_audioScene), sources);
+}
+
+// Picks the media inputs from the inputs that answered GetMediaInputStatus: those whose inputKindCaps say they are
+// controllable media or, with obs-websocket versions without inputKindCaps, OBS's own media kinds and any input that
+// reports a media state.
+void ObsWebSocket::FinishMediaScan()
+{
+	m_mediaOrder.clear();
+	m_media.clear();
+	for (const std::string& name : m_mediaAsked)
+	{
+		const MediaInfo& info = m_mediaAnswers[name];
+		const auto caps = m_inputCaps.find(name);
+		const bool media = caps != m_inputCaps.end() ? (caps->second & ControllableMediaCap) != 0
+			: IsMediaKind(info.kind) || info.state != "none";
+		if (!media)
+			continue;
+		m_mediaOrder.push_back(name);
+		m_media[name] = info;
+	}
+	PublishMediaSources();
+}
+
+// Asks OBS for the media state of a media input of the current scene; HandleMediaStatusResponse publishes it.
+void ObsWebSocket::RefreshMediaState(const std::string& input, const char* reason)
+{
+	if (!m_media.count(input) && !m_mediaAnswers.count(input))
+	{
+		LOG_DEBUG("Media input \"" + input + "\" is not in the current scene; its state is not followed");
+		return;
+	}
+	std::string requestId;
+	if (!SendRequest("GetMediaInputStatus", json{ { "inputName", input } }, &requestId))
+	{
+		LOG_WARN("Could not ask OBS for the media state of \"" + input + "\" (" + reason + ")");
+		return;
+	}
+	LOG_DEBUG("Asking OBS for the media state of \"" + input + "\" (" + reason + ")");
+	m_mediaStatusRequests[requestId] = input;
+}
+
+bool ObsWebSocket::HandleMediaStatusResponse(const std::string& requestId, bool succeeded, const json& data)
+{
+	const auto it = m_mediaStatusRequests.find(requestId);
+	if (it == m_mediaStatusRequests.end())
+		return false;
+	const std::string input = it->second;
+	m_mediaStatusRequests.erase(it);
+	if (!succeeded)
+	{
+		LOG_WARN("Could not read the media state of \"" + input + "\"");
+		return true;
+	}
+	const std::string state = MediaStateName(data);
+	const auto answer = m_mediaAnswers.find(input);
+	if (answer != m_mediaAnswers.end())
+		answer->second.state = state;
+	const auto media = m_media.find(input);
+	if (media == m_media.end() || media->second.state == state)
+		return true;
+	LOG_INFO("Media input \"" + input + "\" is now " + state);
+	media->second.state = state;
+	PublishMediaSources();
+	return true;
+}
+
+void ObsWebSocket::PublishMediaSources()
+{
+	if (!m_audioScanDone)
+		return;
+	std::vector<MediaSource> sources;
+	std::string names;
+	for (const std::string& name : m_mediaOrder)
+	{
+		const MediaInfo& info = m_media[name];
+		sources.push_back(MediaSource{ Utf8ToWide(name), Utf8ToWide(info.kind), Utf8ToWide(info.state) });
+		names += (names.empty() ? "\"" : ", \"") + name + "\" (" + info.state + ")";
+	}
+	LOG_INFO("Media sources of scene \"" + m_audioScene + "\": " + std::to_string(sources.size()) +
+			 (names.empty() ? std::string() : ": " + names));
+	if (OnMediaSources)
+		OnMediaSources(Utf8ToWide(m_audioScene), sources);
 }
 
 // Reads the sources of every scene in the last scene list: GetSceneItemList for each scene and GetGroupSceneItemList

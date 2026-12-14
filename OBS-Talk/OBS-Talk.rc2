@@ -30,7 +30,7 @@ BEGIN
 			VALUE "FileDescription", "OBS-Talk"
 			VALUE "FileVersion", OBSTALK_VERSION_STRING
 			VALUE "InternalName", "OBS-Talk.exe"
-			VALUE "LegalCopyright", "Copyright (c) 2026"
+			VALUE "LegalCopyright", "Copyright (c) 2026 Harry Smith (ZenPop). MIT License."
 			VALUE "OriginalFilename", "OBS-Talk.exe"
 			VALUE "ProductName", "OBS-Talk"
 			VALUE "ProductVersion", OBSTALK_VERSION_STRING

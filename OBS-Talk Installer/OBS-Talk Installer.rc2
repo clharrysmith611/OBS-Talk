@@ -31,7 +31,7 @@ BEGIN
 			VALUE "FileDescription", "OBS-Talk Installer"
 			VALUE "FileVersion", INSTALLER_VERSION_STRING
 			VALUE "InternalName", "OBS-Talk-Installer.exe"
-			VALUE "LegalCopyright", "Copyright (c) 2026"
+			VALUE "LegalCopyright", "Copyright (c) 2026 Harry Smith (ZenPop). MIT License."
 			VALUE "OriginalFilename", "OBS-Talk-Installer.exe"
 			VALUE "ProductName", "OBS-Talk Installer"
 			VALUE "ProductVersion", INSTALLER_VERSION_STRING

@@ -56,6 +56,8 @@ namespace
 		{ L"Audio",  L"Mute by name",    L"Waiting for the audio sources from OBS" },
 		{ L"Sources", L"In current scene", L"Unknown (not connected)" },
 		{ L"Sources", L"Enable by name",  L"Waiting for the sources from OBS" },
+		{ L"Media",  L"Sources",         L"Unknown (not connected)" },
+		{ L"Media",  L"Play by name",    L"Waiting for the media sources from OBS" },
 		{ L"Toast",  L"Command toasts",  L"Off" },
 		{ L"Toast",  L"Last toast",      L"(none)" },
 		{ L"CLIPS",  L"Engine",          L"" },

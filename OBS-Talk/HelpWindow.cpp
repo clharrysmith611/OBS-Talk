@@ -63,6 +63,7 @@ OBS-Talk lets you control OBS Studio with your voice. Say **"OBS start recording
 - Switch OBS scenes by saying their names. See [[Scene Commands]] and [[Spoken Names]].
 - Mute and unmute the audio sources of the current scene by name, such as **"OBS mute mic"**. See [[Audio Commands]].
 - Enable (show) and disable (hide) the sources of the current scene by name, such as **"OBS hide camera"**. See [[Source Commands]].
+- Play, pause, stop and restart the videos, sounds and slide shows of the current scene by name, such as **"OBS play intro video"** or **"OBS stop all media"**. See [[Media Commands]].
 - Bring the OBS-Talk window to the front by saying **"OBS talk"**. See [[Window Commands]].
 - Add your own voice commands for almost anything OBS can do by editing simple rules. See [[Adding Your Own Voice Command]].
 - See a short confirmation on screen when a command works. See [[Command Toasts]].
@@ -175,6 +176,16 @@ Step-by-step guides for common jobs:
 5. To see every source and phrase OBS-Talk is listening for right now, open [[Your Speech Commands Right Now]].
 > **Note:** Only the sources of the current scene, including the sources inside its groups, can be enabled and disabled by voice. Switch to the scene first. See [[Source Commands]].
 )HELP", nullptr },
+
+	{ 1, L"Playing Videos and Sounds by Voice", LR"HELP(
+1. Add the video, sound or animation to a scene in OBS as a **Media Source**, **VLC Video Source** or **Image Slide Show**, and switch to that scene. OBS-Talk reads the media sources of the scene OBS is showing as soon as it connects, and again whenever you switch scenes or add, remove or rename sources.
+2. Look at the name in the **Sources** list of OBS. That is the name you say, in lowercase without punctuation: "Intro Video" is "intro video". To say another name, give the source a spoken name in [[Spoken Names]].
+3. Say **"OBS play"** and the name, for example **"OBS play intro video"**. The media starts from the beginning, and with toasts on **Playing: Intro Video** appears.
+4. Say **"OBS pause intro video"** to pause it and **"OBS resume intro video"** to carry on where it was paused.
+5. Say **"OBS stop intro video"** to stop it, or **"OBS stop all media"** to stop everything that is playing in the scene.
+6. To see every media source and phrase OBS-Talk is listening for right now, open [[Your Speech Commands Right Now]].
+> **Note:** Only the media sources of the current scene can be controlled by voice. Switch to the scene first. See [[Media Commands]].
+)HELP", nullptr },
 	{ 1, L"Adding Your Own Voice Command", LR"HELP(
 This example adds **"OBS pause recording"** and **"OBS resume recording"**. The same steps work for anything obs-websocket can do: muting an input, starting the replay buffer, saving a replay and more.
 1. Click **Settings > CLIPS Rules...** in the main window.
@@ -279,6 +290,7 @@ Every command is the wake word **"OBS"** followed by a phrase, for example **"OB
 - [[Scene Commands]]: switch to a scene by name.
 - [[Audio Commands]]: mute and unmute an audio source of the current scene by name.
 - [[Source Commands]]: enable (show) and disable (hide) a source of the current scene by name.
+- [[Media Commands]]: play, pause, stop and restart a video, sound or slide show of the current scene by name, and stop or pause all of them.
 - [[Window Commands]]: bring the OBS-Talk window to the front.
 - [[Your Speech Commands Right Now]]: every phrase your current rules listen for, read live from the rules engine.
 - [[Tips for Reliable Recognition]]: get better results.
@@ -475,6 +487,52 @@ Say **"OBS"**, an enable or disable word, then the name of a source. For example
 > **Tip:** [[Your Speech Commands Right Now]] lists every source and spoken name OBS-Talk is listening for at the moment.
 )HELP", nullptr },
 
+	{ 1, L"Media Commands", LR"HELP(
+Say **"OBS"**, a play, pause, stop or restart word, then the name of a media source. For example, **"OBS play intro video"** plays the source "Intro Video" and **"OBS stop intro video"** stops it, just like the play and stop buttons OBS shows under the preview when the source is selected (request `TriggerMediaInputAction`).
+## Which sources
+- Every source in the scene OBS is showing (the program scene) that OBS can play, pause and stop: **Media Source** (video and sound files, including animated GIFs and WebM animations), **VLC Video Source** (playlists), **Image Slide Show** and sources from plugins that have media controls. This includes the sources inside scenes and groups placed in the scene.
+- OBS-Talk reads them when it connects and again whenever you switch scenes, or add, remove or rename sources. A media source in another scene cannot be controlled by voice until you switch to that scene.
+- OBS-Talk follows whether each one is playing, paused, stopped or ended, so a command does nothing when the source is already that way.
+## Spoken source names
+- A source's spoken names are the ones you give it in [[Spoken Names]] (click the arrow next to a scene to see its sources). Once a source has spoken names, its OBS name is no longer used for it.
+- A source without spoken names is called by its OBS name in lowercase without punctuation: "Intro Video" is "intro video", "Song (Loop)" is "song loop".
+- Names with numbers also work with the number as a word: "clip 2" and "clip two".
+## Play (NAME is a spoken media source name)
+- play NAME, play the NAME
+- start NAME, start the NAME
+- start playing NAME, start playing the NAME
+- resume NAME, resume the NAME
+- unpause NAME, unpause the NAME, un pause NAME, un pause the NAME (how Windows often writes "un-pause")
+A paused source carries on where it was paused. A stopped or ended source (or one that has not played yet) starts from the beginning.
+## Pause
+- pause NAME, pause the NAME
+## Stop
+- stop NAME, stop the NAME
+- stop playing NAME, stop playing the NAME
+- end NAME, end the NAME
+## Restart (play again from the beginning, even while it is playing)
+- restart NAME, restart the NAME
+- replay NAME, replay the NAME
+- rewind NAME, rewind the NAME
+- play NAME again, play the NAME again
+- start NAME over, start the NAME over
+## All media of the current scene
+- Stop every media source that is playing or paused: stop all media, stop all the media, stop media, stop the media, stop all playback, stop playback, stop all videos
+- Pause every media source that is playing: pause all media, pause all the media, pause media, pause the media, pause all playback, pause playback, pause all videos
+## Messages
+- "Playing Intro Video", "Resuming Intro Video", "Pausing Intro Video", "Stopping Intro Video", "Restarting Intro Video": the request was sent.
+- "Intro Video is already playing", "Intro Video is already paused", "Intro Video is not playing": nothing was sent, because the source is already that way.
+- "No media is playing in the current scene": stop all or pause all found nothing to stop or pause.
+- "Cannot play Intro Video: not connected to OBS".
+- "No media source in the current scene matches "play banjo"": the words after play, pause, resume, replay or restart are not the spoken name of a media source in the current scene. Check the name in the OBS Sources list and the **Media > Sources** row of the [[Status Window]].
+## Notes
+- If a source's spoken name is also a phrase of another command, the other command wins: a media source named "recording" cannot be started with "start recording", because that starts the OBS recording. Give the source another spoken name in [[Spoken Names]].
+- When two media sources have the same spoken name, the first one listed in **Media > Sources** gets it.
+- A source that OBS hides (disabled) or that is not in the program scene may not play even when asked. Settings of the source in OBS, such as **Restart playback when source becomes active**, still apply.
+- With toasts on, **Playing: Intro Video**, **Paused: Intro Video** or **Stopped: Intro Video** appears once OBS reports success. See [[Command Toasts]].
+> **Tip:** [[Your Speech Commands Right Now]] lists every media source and spoken name OBS-Talk is listening for at the moment.
+)HELP", nullptr },
+
 	{ 1, L"Window Commands", LR"HELP(
 Say **"OBS"** and then one of these phrases.
 ## Bring OBS-Talk to the front (talk)
@@ -514,7 +572,7 @@ Restores the OBS-Talk [[Main Window]] if it is minimized, brings it in front of 
 )HELP", nullptr },
 
 	{ 1, L"Your Speech Commands Right Now", LR"HELP(
-This list is read from the running rules engine each time you open this topic, so it includes your own commands, the spoken names of your scenes and the audio sources and other sources of the current scene. Say **"OBS"** first.
+This list is read from the running rules engine each time you open this topic, so it includes your own commands, the spoken names of your scenes and the audio sources, media sources and other sources of the current scene. Say **"OBS"** first.
 )HELP", &LiveCommandList },
 
 	{ 1, L"Tips for Reliable Recognition", LR"HELP(
@@ -646,7 +704,7 @@ Open it with **Scenes > Spoken Names...**. It lists the scenes in OBS as a tree,
 - Each scene has an arrow next to it. Click the arrow (or double-click the scene's name) to show its sources below it; click again to hide them. With the keyboard, Tab to the arrow and press Space.
 - Each source has its own box, indented under its scene. A group is shown as "Name (group)" with its sources indented below it. Scenes placed inside another scene are not repeated as sources.
 - A source in several scenes has the same spoken names everywhere: typing in one of its boxes changes the others too.
-- Scene names are used to switch scenes ("OBS switch to intro"). Source names are used to mute and unmute audio ("OBS mute voice") and to enable and disable sources ("OBS hide camera"). See [[Scene Commands]], [[Audio Commands]] and [[Source Commands]].
+- Scene names are used to switch scenes ("OBS switch to intro"). Source names are used to mute and unmute audio ("OBS mute voice"), to enable and disable sources ("OBS hide camera") and to play and stop media ("OBS play intro"). See [[Scene Commands]], [[Audio Commands]], [[Source Commands]] and [[Media Commands]].
 
 ## Typing names
 - Type one or more **Spoken names (separate with commas)**, for example `game, gameplay`.
@@ -656,7 +714,7 @@ Open it with **Scenes > Spoken Names...**. It lists the scenes in OBS as a tree,
 - Click **Refresh** after you add or rename scenes or sources in OBS while the window is open. The list also updates by itself when OBS reports a change.
 - Click **Save** to keep the changes. They work at once. Closing the window with unsaved changes asks whether to save them.
 Names stay with their scene or source even if you rename it in OBS. Names of scenes and sources that are not in OBS right now (for example, in another scene collection) are kept for when they come back.
-See also [[Switching Scenes by Voice]], [[Muting Audio by Voice]] and [[Showing and Hiding Sources by Voice]].
+See also [[Switching Scenes by Voice]], [[Muting Audio by Voice]], [[Showing and Hiding Sources by Voice]] and [[Playing Videos and Sounds by Voice]].
 )HELP", nullptr },
 
 	{ 1, L"Status Window", LR"HELP(
@@ -681,6 +739,9 @@ Open it with **View > Show Status**. It stays on top of other windows, so you ca
 ## Sources
 - **In current scene**: the sources of the current scene and of its groups, with "(disabled)" after the disabled ones. See [[Source Commands]].
 - **Enable by name**: how many spoken source names the enable and disable commands listen for.
+## Media
+- **Sources**: the media sources of the current scene (videos, sounds, slide shows), each with its state: playing, paused, stopped, ended, opening, buffering, error or none (not started yet). See [[Media Commands]].
+- **Play by name**: how many spoken source names the play, pause, stop and restart commands listen for.
 ## Toast
 - **Command toasts**, **Last toast**: whether toasts are on and the last one shown.
 ## CLIPS
@@ -692,7 +753,7 @@ Open it with **View > Show Status**. It stays on top of other windows, so you ca
 )HELP", nullptr },
 
 	{ 1, L"Command Toasts", LR"HELP(
-A toast is a short confirmation in the middle of the screen, such as **Recording Started**, **Stream Stopped**, **Scene: Game**, **Muted: Mic/Aux** or **Source Disabled**, with a short sound. Turn toasts on or off with **View > Toast Successful Commands**.
+A toast is a short confirmation in the middle of the screen, such as **Recording Started**, **Stream Stopped**, **Scene: Game**, **Muted: Mic/Aux**, **Source Disabled** or **Playing: Intro Video**, with a short sound. Turn toasts on or off with **View > Toast Successful Commands**.
 - A toast appears only after OBS reports that a request from the rules worked, so it confirms the command really happened.
 - It disappears after about two seconds. Click it to close it sooner.
 - Requests without their own text show the request name in words, for example **Pause Record**.
@@ -825,6 +886,8 @@ See [[Facts and Functions Reference]] for what OBS-Talk provides, and the CLIPS 
 - `(obs-audio-mute "Source" on)` or `(obs-audio-mute "Source" off)`: whether that audio source is muted. Absent while not connected.
 - `(obs-scene-item "Scene or group" 3 "Source" on)`: one fact for each source and group in the current scene and each source in its groups, with the scene (or group) it is in, its scene item id and whether it is enabled (`on`) or disabled (`off`). Absent while not connected.
 - `(obs-scene-source "Source" "spoken name")`: one fact for each spoken name of each of those sources (see [[Source Commands]] and [[Spoken Names]]). Absent while not connected.
+- `(obs-media-source "Source" "spoken name")`: one fact for each spoken name of each media source (an input OBS can play, such as a Media Source, VLC Video Source or Image Slide Show) in the current scene (see [[Media Commands]] and [[Spoken Names]]). Absent while not connected.
+- `(obs-media-state "Source" playing)`: the state of that media source: `playing`, `paused`, `stopped`, `ended`, `opening`, `buffering`, `error` or `none`. Absent while not connected.
 ## Facts and templates in the default rules
 - `(speech-command (phrase "words") (command name))`: the phrase table. The recognizer listens for every phrase.
 - `(command name)`: added by `speech-to-command` when a phrase is heard. The rule for that command must retract it; otherwise `command-not-handled` removes it and prints "No rule handles the command name".
@@ -837,6 +900,9 @@ See [[Facts and Functions Reference]] for what OBS-Talk provides, and the CLIPS 
 - `(source-enable-wording disable "hide the" "")`: the words said before and after a source's spoken name to disable (or `enable`) it; `""` for none.
 - `(source-enable-phrase (phrase "hide camera") (source "Camera") (action disable))`: made by `make-source-enable-phrases` for every wording and spoken source name, and listened for by the recognizer.
 - `(enable-source "Source")`, `(disable-source "Source")`: assert one to enable (show) or disable (hide) that source in the current scene.
+- `(media-control-wording play "start playing the" "")`: the words said before and after a media source's spoken name to `play`, `pause`, `stop` or `restart` it; `""` for none.
+- `(media-control-phrase (phrase "play intro video") (source "Intro Video") (action play))`: made by `make-media-control-phrases` for every wording and spoken media source name, and listened for by the recognizer.
+- `(play-media "Source")`, `(pause-media "Source")`, `(stop-media "Source")`, `(restart-media "Source")`: assert one to play (resume when paused, otherwise from the beginning), pause, stop or restart that media source.
 ## Functions
 - `(obs-request "RequestType")` sends an obs-websocket request, such as `"StartRecord"`. Returns TRUE when it was sent and FALSE when OBS is not connected.
 - `(obs-request "RequestType" "json")` sends a request with data, written as a JSON string. For example:
@@ -844,6 +910,7 @@ See [[Facts and Functions Reference]] for what OBS-Talk provides, and the CLIPS 
 	(obs-request "SetCurrentProgramScene" "{\"sceneName\":\"Game\"}")
 
 - `(obs-json-string ?text)` (in the default rules) returns `?text` as a JSON string in double quotes, with quotes and backslashes escaped, for building request data from a variable.
+- `(obs-media-action-json ?source "PLAY")` (in the default rules) returns the data of a `TriggerMediaInputAction` request for that media source and action: `PLAY`, `PAUSE`, `STOP`, `RESTART`, `NEXT` or `PREVIOUS` (next and previous file of a VLC playlist or slide show). For example: `(obs-request "TriggerMediaInputAction" (obs-media-action-json "Slides" "NEXT"))`.
 - `(app-action "show-main-window")` restores the OBS-Talk main window, brings it to the front and gives it the keyboard focus. Returns TRUE when OBS-Talk accepted the action and FALSE for an unknown action. See [[Window Commands]].
 The requests and their data are listed in the obs-websocket protocol: https://github.com/obsproject/obs-websocket/blob/master/docs/generated/protocol.md
 ## Built-in rules
@@ -853,6 +920,8 @@ The requests and their data are listed in the obs-websocket protocol: https://gi
 - Scenes: `make-scene-switch-phrases`, `speech-to-scene-switch`, `switch-scene`, `switch-scene-already-current`.
 - Audio: `make-audio-mute-phrases`, `speech-to-audio-mute`, `speech-to-audio-unmute`, `audio-mute-source-not-found`, `mute-audio`, `mute-audio-already-muted`, `unmute-audio`, `unmute-audio-already-unmuted` (wordings in the deffacts `audio-mute-wordings`, function `audio-mute-phrase-text`).
 - Sources: `make-source-enable-phrases`, `speech-to-source-enable`, `speech-to-source-disable`, `source-enable-source-not-found`, `enable-source-item`, `enable-source`, `enable-source-already-enabled`, `enable-source-not-in-scene`, `disable-source-item`, `disable-source`, `disable-source-already-disabled`, `disable-source-not-in-scene` (wordings in the deffacts `source-enable-wordings`).
+- Media: `make-media-control-phrases`, `speech-to-media-control`, `media-control-source-not-found`, `play-media-resume`, `play-media`, `play-media-already-playing`, `pause-media`, `pause-media-already-paused`, `pause-media-not-playing`, `stop-media`, `stop-media-not-playing`, `restart-media`, `stop-all-media-item`, `stop-all-media`, `stop-all-media-nothing-playing`, `pause-all-media-item`, `pause-all-media`, `pause-all-media-nothing-playing` (wordings in the deffacts `media-control-wordings`, phrases in `media-speech-commands`, function `obs-media-action-json`).
+
 
 - Window: `talk` (phrases in the deffacts `window-speech-commands`).
 )HELP", nullptr },
@@ -978,6 +1047,7 @@ Look at the Activity list in the [[Status Window]] or the live view of the [[CLI
 - **OBS is already recording**, **OBS is not streaming**, **OBS is already showing scene ...**, **... is already muted**, **... is not muted**, **... is already enabled**, **... is already disabled**: OBS is already in that state, so nothing was sent.
 - **No audio source in the current scene matches ...**: the name after mute or unmute is not an audio source of the scene OBS is showing. See [[Audio Commands]].
 - **No source in the current scene matches ...**, **Cannot enable ...: it is not a source in the current scene**: the name after enable, disable, unhide or hide is not a source of the scene OBS is showing. See [[Source Commands]].
+- **No media source in the current scene matches ...**, **... is not playing**, **No media is playing in the current scene**: the name after play, pause, resume or restart is not a media source of the scene OBS is showing, or it is not playing. See [[Media Commands]].
 
 - **No rule handles the command ...**: the phrase exists but no rule acts on its command. Check the rule's name and the command name in the phrase (see [[Adding Your Own Voice Command]]).
 - No **Speech command** line at all: the phrase did not match. Compare **Speech > Last heard** with [[Your Speech Commands Right Now]].
@@ -1030,9 +1100,22 @@ If you cannot find the problem, **Export Rules File...** to keep a copy, then **
 )HELP", nullptr },
 
 	{ 0, L"Open-Source Software", LR"HELP(
-The noise reduction (see [[Noise Reduction]]) uses these open-source libraries, included in OBS-Talk under the BSD 3-clause license:
-- **RNNoise** 0.1.1, https://github.com/xiph/rnnoise
-- **SpeexDSP** 1.2.1, https://github.com/xiph/speexdsp
+OBS-Talk is free software by **Harry Smith** (**ZenPop**, https://youtube.com/zenpop1), released under the MIT License below. You may use, copy, change and share it, at your own risk, as long as you keep the copyright notices and licenses on this page.
+Source code and releases: https://github.com/clharrysmith611/OBS-Talk
+OBS-Talk includes these open-source libraries:
+- **CLIPS** 6.4.2, the rules engine (see [[CLIPS Rules]]), https://www.clipsrules.net, MIT No Attribution license.
+- **nlohmann/json** 3.12.0, for reading and writing JSON, https://github.com/nlohmann/json, MIT License.
+- **RNNoise** 0.1.1, https://github.com/xiph/rnnoise, and **SpeexDSP** 1.2.1, https://github.com/xiph/speexdsp, for the noise reduction (see [[Noise Reduction]]), BSD 3-clause license.
+## OBS-Talk
+Copyright (c) 2026 Harry Smith (ZenPop, https://youtube.com/zenpop1)
+## nlohmann/json
+Copyright (c) 2013-2025 Niels Lohmann
+## MIT License (OBS-Talk and nlohmann/json)
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+## CLIPS
+Copyright 2025 Secret Society Software, LLC. MIT No Attribution license: the same permissions as the MIT License above, without the condition to keep the notice.
 ## RNNoise
 Copyright (c) 2017, Mozilla
 Copyright (c) 2007-2017, Jean-Marc Valin
@@ -1174,7 +1257,7 @@ Inside a line: `**bold**`, a pair of backquotes for code, `[[Topic Title]]` or `
 			const auto groups = Group(rows);
 			for (const auto& [command, phrases] : groups)
 				m += L"- **" + Escape(command) + L"**: " + QuotedList(phrases) + L"\n";
-			m += L"Commands with their own rules are described in [[Recording Commands]], [[Streaming Commands]] and [[Window Commands]]; the others come from your own rules.\n";
+			m += L"Commands with their own rules are described in [[Recording Commands]], [[Streaming Commands]], [[Media Commands]] and [[Window Commands]]; the others come from your own rules.\n";
 		}
 
 		m += L"## Scenes\n";
@@ -1249,6 +1332,33 @@ Inside a line: `**bold**`, a pair of backquotes for code, `[[Topic Title]]` or `
 			{
 				const bool isDisabled = std::any_of(disabled.begin(), disabled.end(), [&](const auto& row) { return row.first == source; });
 				m += L"- Source **" + Escape(source) + L"**" + (isDisabled ? L" (disabled)" : L"") + L": " + QuotedList(names) + L"\n";
+			}
+		}
+
+		m += L"## Media sources\n";
+		Rows mediaWordings, mediaSources, mediaStates;
+		const bool mediaWordingsOk = QueryRows(
+			L"(do-for-all-facts ((?f media-control-wording)) TRUE (printout t \"@@\" (nth$ 1 ?f:implied) \"|\" "
+			L"(nth$ 2 ?f:implied) \" NAME\" (if (eq (nth$ 3 ?f:implied) \"\") then \"\" else (str-cat \" \" (nth$ 3 ?f:implied))) crlf))",
+			mediaWordings);
+		const bool mediaSourcesOk = QueryRows(
+			L"(do-for-all-facts ((?f obs-media-source)) TRUE (printout t \"@@\" (nth$ 1 ?f:implied) \"|\" (nth$ 2 ?f:implied) crlf))", mediaSources);
+		QueryRows(L"(do-for-all-facts ((?f obs-media-state)) TRUE (printout t \"@@\" (nth$ 1 ?f:implied) \"|\" (nth$ 2 ?f:implied) crlf))", mediaStates);
+		if (!mediaWordingsOk || !mediaSourcesOk || mediaWordings.empty())
+			m += L"> The media phrases cannot be listed: the rules have no media-control wordings. See [[Media Commands]] and [[Default Rules and Updates]].\n";
+		else if (mediaSources.empty())
+			m += L"> No media sources are known. OBS-Talk reads the media sources of the current scene from OBS when it is connected. See [[Media Commands]].\n";
+		else
+		{
+			m += L"Say a wording with NAME replaced by a spoken media source name, for example \"" +
+				Escape(mediaWordings.front().second.substr(0, mediaWordings.front().second.find(L"NAME"))) + Escape(mediaSources.front().second) + L"\".\n";
+			for (const auto& [action, forms] : Group(mediaWordings))
+				m += L"- **" + Escape(action) + L"**: " + QuotedList(forms) + L"\n";
+			for (const auto& [source, names] : Group(mediaSources))
+			{
+				const auto state = std::find_if(mediaStates.begin(), mediaStates.end(), [&](const auto& row) { return row.first == source; });
+				m += L"- Source **" + Escape(source) + L"**" + (state != mediaStates.end() ? L" (" + Escape(state->second) + L")" : L"") +
+					L": " + QuotedList(names) + L"\n";
 			}
 		}
 
