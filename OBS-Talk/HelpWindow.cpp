@@ -64,6 +64,7 @@ OBS-Talk lets you control OBS Studio with your voice. Say **"OBS start recording
 - Mute and unmute the audio sources of the current scene by name, such as **"OBS mute mic"**. See [[Audio Commands]].
 - Enable (show) and disable (hide) the sources of the current scene by name, such as **"OBS hide camera"**. See [[Source Commands]].
 - Play, pause, stop and restart the videos, sounds and slide shows of the current scene by name, such as **"OBS play intro video"** or **"OBS stop all media"**. See [[Media Commands]].
+- Change the brightness, contrast, hue, saturation, white balance, exposure and other video settings of a camera, video or picture of the current scene, such as **"OBS increase brightness of camera"** or **"OBS reset camera"**. See [[Video Commands]].
 - Bring the OBS-Talk window to the front by saying **"OBS talk"**. See [[Window Commands]].
 - Add your own voice commands for almost anything OBS can do by editing simple rules. See [[Adding Your Own Voice Command]].
 - See a short confirmation on screen when a command works. See [[Command Toasts]].
@@ -113,6 +114,8 @@ Step-by-step guides for common jobs:
 - [[Switching Scenes by Voice]]: give scenes names and switch between them.
 - [[Muting Audio by Voice]]: mute and unmute your microphone or any other audio source.
 - [[Showing and Hiding Sources by Voice]]: enable and disable a camera, overlay or any other source of the current scene.
+- [[Playing Videos and Sounds by Voice]]: play, pause and stop the videos and sounds of the current scene.
+- [[Adjusting Video by Voice]]: make a camera, video or picture brighter, darker, more colorful and more, and put it back.
 - [[Adding Your Own Voice Command]]: make OBS do something new when you say a phrase.
 - [[Changing What a Command Does]]: change, add or remove phrases and actions.
 - [[Testing Rules Without Speaking]]: try rules from the CLIPS Console.
@@ -185,6 +188,16 @@ Step-by-step guides for common jobs:
 5. Say **"OBS stop intro video"** to stop it, or **"OBS stop all media"** to stop everything that is playing in the scene.
 6. To see every media source and phrase OBS-Talk is listening for right now, open [[Your Speech Commands Right Now]].
 > **Note:** Only the media sources of the current scene can be controlled by voice. Switch to the scene first. See [[Media Commands]].
+)HELP", nullptr },
+
+	{ 1, L"Adjusting Video by Voice", LR"HELP(
+1. Switch OBS to the scene with the camera (**Video Capture Device**), video (**Media Source**), picture (**Image**) or other source you want to change. OBS-Talk reads the video sources of the scene OBS is showing as soon as it connects, and again whenever you switch scenes or add, remove or rename sources.
+2. Look at the name in the **Sources** list of OBS. That is the name you say, in lowercase without punctuation: "Logitech C920" is "logitech c920". To say something shorter, give the source a spoken name such as "camera" in [[Spoken Names]].
+3. Say **"OBS increase brightness of camera"**. The brightness goes up by 5% of its full range. With toasts on, a check mark and **Camera brightness 55%** appear.
+4. Say it again to go further, or **"OBS decrease brightness of camera"** to go back down. The same works for contrast, hue, saturation, white balance, exposure, focus, zoom and the other settings in [[Video Commands]].
+5. Say **"OBS reset brightness of camera"** to put only the brightness back to its default, or **"OBS reset camera"** to put every video setting of the camera back.
+6. To see every video source, setting and phrase OBS-Talk is listening for right now, open [[Your Speech Commands Right Now]].
+> **Note:** A camera's own settings (the ones in **Configure Video** in its properties in OBS) are changed in the camera itself. Videos, pictures and cameras without a setting get the filter **OBS-Talk Color Correction** or **OBS-Talk Sharpen** instead. See [[Video Commands]].
 )HELP", nullptr },
 	{ 1, L"Adding Your Own Voice Command", LR"HELP(
 This example adds **"OBS pause recording"** and **"OBS resume recording"**. The same steps work for anything obs-websocket can do: muting an input, starting the replay buffer, saving a replay and more.
@@ -291,6 +304,7 @@ Every command is the wake word **"OBS"** followed by a phrase, for example **"OB
 - [[Audio Commands]]: mute and unmute an audio source of the current scene by name.
 - [[Source Commands]]: enable (show) and disable (hide) a source of the current scene by name.
 - [[Media Commands]]: play, pause, stop and restart a video, sound or slide show of the current scene by name, and stop or pause all of them.
+- [[Video Commands]]: increase, decrease and reset the brightness, contrast, hue, saturation, white balance, exposure and other video settings of a camera, video or picture of the current scene by name.
 - [[Window Commands]]: bring the OBS-Talk window to the front.
 - [[Your Speech Commands Right Now]]: every phrase your current rules listen for, read live from the rules engine.
 - [[Tips for Reliable Recognition]]: get better results.
@@ -533,6 +547,72 @@ A paused source carries on where it was paused. A stopped or ended source (or on
 > **Tip:** [[Your Speech Commands Right Now]] lists every media source and spoken name OBS-Talk is listening for at the moment.
 )HELP", nullptr },
 
+	{ 1, L"Video Commands", LR"HELP(
+Say **"OBS"**, an increase, decrease or reset word, a video setting and the name of a source with video. For example, **"OBS increase brightness of camera"** makes the source "Camera" brighter, **"OBS decrease the contrast of intro video"** lowers the contrast of a video file, **"OBS reset white balance of camera"** puts the white balance back to its default, and **"OBS reset camera"** puts every video setting of the camera back to its default.
+## Which sources
+- Every source with video in the scene OBS is showing (the program scene): cameras (**Video Capture Device**), video files (**Media Source**, **VLC Video Source**, such as MP4, MOV, MKV and WebM), pictures (**Image**, **Image Slide Show**, such as JPG, PNG and GIF), **Browser** sources, window, game and display captures, **Color Source**, **Text** and sources from plugins. This includes the sources inside scenes and groups placed in the scene.
+- OBS-Talk reads them when it connects and again whenever you switch scenes, or add, remove or rename sources. A source in another scene cannot be changed by voice until you switch to that scene.
+## Where the setting is changed
+- **Cameras**: OBS-Talk changes the setting in the camera itself, through the same DirectShow camera controls that OBS shows when you click **Configure Video** in the camera's properties. Only the settings the camera has can be changed, and the steps and defaults are the camera's own. The camera keeps the change; OBS does not save it in the scene collection.
+- **Videos, pictures and other sources**: OBS-Talk adds the filter **OBS-Talk Color Correction** (brightness, contrast, hue, saturation, gamma and opacity) or **OBS-Talk Sharpen** (sharpness) to the source the first time you change a setting, and then changes the filter. You can see and change them under **Filters** in OBS. They are saved in the scene collection like any filter. If you turn a filter off in OBS, the next change turns it back on.
+- A camera that has no brightness, contrast, hue, saturation, gamma or sharpness of its own uses those filters too, and so does a camera OBS-Talk cannot find (for example one that is unplugged). Opacity always uses the filter.
+## Settings (the words you can say for each)
+- **brightness**: brightness (camera or filter)
+- **contrast**: contrast (camera or filter)
+- **hue**: hue, tint (camera or filter)
+- **saturation**: saturation, color saturation, color (camera or filter)
+- **sharpness**: sharpness (camera or the OBS-Talk Sharpen filter)
+- **gamma**: gamma (camera or filter)
+- **opacity**: opacity (filter only; decrease makes the source see-through)
+- **white balance**: white balance, color temperature (camera only)
+- **backlight compensation**: backlight compensation, backlight (camera only)
+- **gain**: gain (camera only)
+- **exposure**: exposure (camera only)
+- **focus**: focus (camera only)
+- **zoom**: zoom (camera only)
+- **pan**, **tilt**, **roll**: pan, tilt, roll (camera only; cameras that can turn or that have digital pan and tilt)
+- **iris**: iris, aperture (camera only)
+## Increase (NAME is a spoken source name, SETTING a setting word)
+- increase SETTING of NAME, increase the SETTING of NAME, increase the SETTING of the NAME
+- raise SETTING of NAME, raise the SETTING of NAME
+- turn up SETTING of NAME, turn up the SETTING of NAME, turn up the SETTING of the NAME
+- increase NAME SETTING, turn up NAME SETTING, NAME SETTING up
+## Decrease
+- decrease SETTING of NAME, decrease the SETTING of NAME, decrease the SETTING of the NAME
+- lower SETTING of NAME, lower the SETTING of NAME
+- reduce SETTING of NAME, reduce the SETTING of NAME
+- turn down SETTING of NAME, turn down the SETTING of NAME, turn down the SETTING of the NAME
+- decrease NAME SETTING, lower NAME SETTING, turn down NAME SETTING, NAME SETTING down
+## Reset one setting (back to its default)
+- reset SETTING of NAME, reset the SETTING of NAME, reset the SETTING of the NAME
+- restore SETTING of NAME, restore the SETTING of NAME
+- reset NAME SETTING
+## Reset every video setting of a source
+- reset NAME, reset the NAME
+- reset NAME settings, reset the NAME settings, reset all NAME settings
+- reset NAME to defaults
+- restore NAME defaults, restore the NAME defaults
+## How much each step changes
+- Increase and decrease change the setting by 5% of its full range, so 20 steps go from the lowest to the highest value. A camera setting moves in the camera's own steps, rounded to the nearest one.
+- The filters use the same ranges as OBS shows in the filter: brightness -1 to 1 (0 is unchanged), contrast -4 to 4, hue -180 to 180 degrees, saturation -1 to 5, gamma -3 to 3, opacity 0% to 100% and sharpness 0 to 1 (default 0.08).
+- Changing a camera setting that is on automatic (for example automatic exposure, white balance or focus) turns automatic off for that setting. Resetting it turns automatic back on when the camera has it.
+## Messages
+- "Increasing the brightness of Camera", "Decreasing ...", "Resetting ...": the change was started.
+- "Camera brightness 55%": the new value, as a percentage of the setting's full range. With toasts on, it also appears on screen with a check mark.
+- "Camera brightness reset (50%)", "Camera exposure reset (automatic)", "Intro Video brightness reset", "Reset Camera settings": the setting or settings are back at their defaults.
+- "Camera brightness is already at its maximum", "... minimum", "... default": nothing was changed.
+- "Camera "HD Webcam" of Camera has no exposure setting": the camera does not have that setting.
+- "Cannot increase the exposure of Intro Video: not connected to OBS, or the source does not have that setting": the source is a video or picture and the setting exists only in cameras, or OBS is not connected.
+- "Could not increase the brightness of Camera: ...": the camera or OBS refused the change; the reason follows.
+- "No video source and setting in the current scene matches "increase brightness of banjo"": the words do not name a setting and a video source of the current scene. Check the name in the OBS Sources list and the **Video > Sources** row of the [[Status Window]].
+## Notes
+- Because the camera keeps its own settings, a change also shows in other programs that use the camera, and **Configure Video** in OBS shows the new values.
+- "OBS reset camera" resets the camera's own settings and both OBS-Talk filters of the source. Filters you added yourself are not changed.
+- If a source's spoken name is also a phrase of another command, the other command wins. Give the source another spoken name in [[Spoken Names]]. When two video sources have the same spoken name, the first one listed in **Video > Sources** gets it.
+- Every setting, wording and spoken source name together make many phrases, so the **Command phrases** row of the [[Status Window]] can show several hundred more for a scene with video.
+> **Tip:** [[Your Speech Commands Right Now]] lists every video source, its settings and spoken names OBS-Talk is listening for at the moment.
+)HELP", nullptr },
+
 	{ 1, L"Window Commands", LR"HELP(
 Say **"OBS"** and then one of these phrases.
 ## Bring OBS-Talk to the front (talk)
@@ -572,7 +652,7 @@ Restores the OBS-Talk [[Main Window]] if it is minimized, brings it in front of 
 )HELP", nullptr },
 
 	{ 1, L"Your Speech Commands Right Now", LR"HELP(
-This list is read from the running rules engine each time you open this topic, so it includes your own commands, the spoken names of your scenes and the audio sources, media sources and other sources of the current scene. Say **"OBS"** first.
+This list is read from the running rules engine each time you open this topic, so it includes your own commands, the spoken names of your scenes and the audio sources, media sources, video sources and other sources of the current scene. Say **"OBS"** first.
 )HELP", &LiveCommandList },
 
 	{ 1, L"Tips for Reliable Recognition", LR"HELP(
@@ -704,7 +784,7 @@ Open it with **Scenes > Spoken Names...**. It lists the scenes in OBS as a tree,
 - Each scene has an arrow next to it. Click the arrow (or double-click the scene's name) to show its sources below it; click again to hide them. With the keyboard, Tab to the arrow and press Space.
 - Each source has its own box, indented under its scene. A group is shown as "Name (group)" with its sources indented below it. Scenes placed inside another scene are not repeated as sources.
 - A source in several scenes has the same spoken names everywhere: typing in one of its boxes changes the others too.
-- Scene names are used to switch scenes ("OBS switch to intro"). Source names are used to mute and unmute audio ("OBS mute voice"), to enable and disable sources ("OBS hide camera") and to play and stop media ("OBS play intro"). See [[Scene Commands]], [[Audio Commands]], [[Source Commands]] and [[Media Commands]].
+- Scene names are used to switch scenes ("OBS switch to intro"). Source names are used to mute and unmute audio ("OBS mute voice"), to enable and disable sources ("OBS hide camera"), to play and stop media ("OBS play intro") and to change video settings ("OBS increase brightness of camera"). See [[Scene Commands]], [[Audio Commands]], [[Source Commands]], [[Media Commands]] and [[Video Commands]].
 
 ## Typing names
 - Type one or more **Spoken names (separate with commas)**, for example `game, gameplay`.
@@ -714,7 +794,7 @@ Open it with **Scenes > Spoken Names...**. It lists the scenes in OBS as a tree,
 - Click **Refresh** after you add or rename scenes or sources in OBS while the window is open. The list also updates by itself when OBS reports a change.
 - Click **Save** to keep the changes. They work at once. Closing the window with unsaved changes asks whether to save them.
 Names stay with their scene or source even if you rename it in OBS. Names of scenes and sources that are not in OBS right now (for example, in another scene collection) are kept for when they come back.
-See also [[Switching Scenes by Voice]], [[Muting Audio by Voice]], [[Showing and Hiding Sources by Voice]] and [[Playing Videos and Sounds by Voice]].
+See also [[Switching Scenes by Voice]], [[Muting Audio by Voice]], [[Showing and Hiding Sources by Voice]], [[Playing Videos and Sounds by Voice]] and [[Adjusting Video by Voice]].
 )HELP", nullptr },
 
 	{ 1, L"Status Window", LR"HELP(
@@ -742,6 +822,10 @@ Open it with **View > Show Status**. It stays on top of other windows, so you ca
 ## Media
 - **Sources**: the media sources of the current scene (videos, sounds, slide shows), each with its state: playing, paused, stopped, ended, opening, buffering, error or none (not started yet). See [[Media Commands]].
 - **Play by name**: how many spoken source names the play, pause, stop and restart commands listen for.
+## Video
+- **Sources**: the sources with video in the current scene, each with where its settings are changed (camera or filters) and how many settings it has. See [[Video Commands]].
+- **Adjust by name**: how many spoken source names the increase, decrease and reset commands listen for.
+- **Last adjustment**: the last setting changed and its new value, or why it could not be changed.
 ## Toast
 - **Command toasts**, **Last toast**: whether toasts are on and the last one shown.
 ## CLIPS
@@ -888,6 +972,8 @@ See [[Facts and Functions Reference]] for what OBS-Talk provides, and the CLIPS 
 - `(obs-scene-source "Source" "spoken name")`: one fact for each spoken name of each of those sources (see [[Source Commands]] and [[Spoken Names]]). Absent while not connected.
 - `(obs-media-source "Source" "spoken name")`: one fact for each spoken name of each media source (an input OBS can play, such as a Media Source, VLC Video Source or Image Slide Show) in the current scene (see [[Media Commands]] and [[Spoken Names]]). Absent while not connected.
 - `(obs-media-state "Source" playing)`: the state of that media source: `playing`, `paused`, `stopped`, `ended`, `opening`, `buffering`, `error` or `none`. Absent while not connected.
+- `(obs-video-source "Source" "spoken name")`: one fact for each spoken name of each source with video (camera, video file, picture, browser source, capture, ...) in the current scene (see [[Video Commands]] and [[Spoken Names]]). Absent while not connected.
+- `(obs-video-control "Source" brightness hardware)`: one fact for each setting OBS-Talk can change on that source, with `hardware` when the camera itself has it and `filter` when an OBS-Talk filter is used. Settings: `brightness`, `contrast`, `hue`, `saturation`, `sharpness`, `gamma`, `white-balance`, `backlight-compensation`, `gain`, `exposure`, `focus`, `zoom`, `pan`, `tilt`, `roll`, `iris`, `opacity`. Absent while not connected.
 ## Facts and templates in the default rules
 - `(speech-command (phrase "words") (command name))`: the phrase table. The recognizer listens for every phrase.
 - `(command name)`: added by `speech-to-command` when a phrase is heard. The rule for that command must retract it; otherwise `command-not-handled` removes it and prints "No rule handles the command name".
@@ -903,6 +989,11 @@ See [[Facts and Functions Reference]] for what OBS-Talk provides, and the CLIPS 
 - `(media-control-wording play "start playing the" "")`: the words said before and after a media source's spoken name to `play`, `pause`, `stop` or `restart` it; `""` for none.
 - `(media-control-phrase (phrase "play intro video") (source "Intro Video") (action play))`: made by `make-media-control-phrases` for every wording and spoken media source name, and listened for by the recognizer.
 - `(play-media "Source")`, `(pause-media "Source")`, `(stop-media "Source")`, `(restart-media "Source")`: assert one to play (resume when paused, otherwise from the beginning), pause, stop or restart that media source.
+- `(video-setting-name white-balance "color temperature")`: the words said for a video setting.
+- `(video-adjust-wording increase setting-first "turn up the" "of" "")`: the words said around a setting and a spoken video source name to `increase`, `decrease` or `reset` the setting: `setting-first` is said as before SETTING between NAME after, `source-first` as before NAME between SETTING after; `""` for none.
+- `(video-reset-wording "reset" "to defaults")`: the words said before and after a spoken video source name to reset all its video settings.
+- `(video-adjust-phrase (phrase "increase brightness of camera") (source "Camera") (setting brightness) (action increase))`: made by `make-video-adjust-phrases` and `make-video-reset-phrases` (with setting `all`) for every wording, setting and spoken video source name, and listened for by the recognizer.
+- `(adjust-video "Source" brightness increase)`: assert it to increase, decrease or reset a video setting of that source (`all` with `reset` resets every setting).
 ## Functions
 - `(obs-request "RequestType")` sends an obs-websocket request, such as `"StartRecord"`. Returns TRUE when it was sent and FALSE when OBS is not connected.
 - `(obs-request "RequestType" "json")` sends a request with data, written as a JSON string. For example:
@@ -911,6 +1002,7 @@ See [[Facts and Functions Reference]] for what OBS-Talk provides, and the CLIPS 
 
 - `(obs-json-string ?text)` (in the default rules) returns `?text` as a JSON string in double quotes, with quotes and backslashes escaped, for building request data from a variable.
 - `(obs-media-action-json ?source "PLAY")` (in the default rules) returns the data of a `TriggerMediaInputAction` request for that media source and action: `PLAY`, `PAUSE`, `STOP`, `RESTART`, `NEXT` or `PREVIOUS` (next and previous file of a VLC playlist or slide show). For example: `(obs-request "TriggerMediaInputAction" (obs-media-action-json "Slides" "NEXT"))`.
+- `(video-adjust "Source" brightness increase)` changes a video setting of a source of the current scene: `increase` or `decrease` by 5% of its full range, or `reset` to its default (setting `all` with `reset` resets every setting). Cameras are changed in the camera, other sources with the OBS-Talk filters. Returns TRUE when the change was started and FALSE when OBS is not connected or the source does not have that setting; the result shows in the **Video > Last adjustment** row of the [[Status Window]]. See [[Video Commands]].
 - `(app-action "show-main-window")` restores the OBS-Talk main window, brings it to the front and gives it the keyboard focus. Returns TRUE when OBS-Talk accepted the action and FALSE for an unknown action. See [[Window Commands]].
 The requests and their data are listed in the obs-websocket protocol: https://github.com/obsproject/obs-websocket/blob/master/docs/generated/protocol.md
 ## Built-in rules
@@ -921,13 +1013,15 @@ The requests and their data are listed in the obs-websocket protocol: https://gi
 - Audio: `make-audio-mute-phrases`, `speech-to-audio-mute`, `speech-to-audio-unmute`, `audio-mute-source-not-found`, `mute-audio`, `mute-audio-already-muted`, `unmute-audio`, `unmute-audio-already-unmuted` (wordings in the deffacts `audio-mute-wordings`, function `audio-mute-phrase-text`).
 - Sources: `make-source-enable-phrases`, `speech-to-source-enable`, `speech-to-source-disable`, `source-enable-source-not-found`, `enable-source-item`, `enable-source`, `enable-source-already-enabled`, `enable-source-not-in-scene`, `disable-source-item`, `disable-source`, `disable-source-already-disabled`, `disable-source-not-in-scene` (wordings in the deffacts `source-enable-wordings`).
 - Media: `make-media-control-phrases`, `speech-to-media-control`, `media-control-source-not-found`, `play-media-resume`, `play-media`, `play-media-already-playing`, `pause-media`, `pause-media-already-paused`, `pause-media-not-playing`, `stop-media`, `stop-media-not-playing`, `restart-media`, `stop-all-media-item`, `stop-all-media`, `stop-all-media-nothing-playing`, `pause-all-media-item`, `pause-all-media`, `pause-all-media-nothing-playing` (wordings in the deffacts `media-control-wordings`, phrases in `media-speech-commands`, function `obs-media-action-json`).
+- Video: `make-video-adjust-phrases`, `make-video-reset-phrases`, `speech-to-video-adjust`, `video-adjust-source-not-found`, `adjust-video` (setting words in the deffacts `video-setting-names`, wordings in `video-adjust-wordings` and `video-reset-wordings`, functions `obs-join-words`, `video-adjust-words-p` and `video-setting-label`).
+
 
 
 - Window: `talk` (phrases in the deffacts `window-speech-commands`).
 )HELP", nullptr },
 
 	{ 1, L"Default Rules and Updates", LR"HELP(
-The default rules are the built-in commands: the phrase tables and the rules for recording, streaming, scenes, audio, sources and the window. They live in your rules file like your own rules, so you can change them.
+The default rules are the built-in commands: the phrase tables and the rules for recording, streaming, scenes, audio, sources, media, video settings and the window. They live in your rules file like your own rules, so you can change them.
 ## When OBS-Talk is updated
 - When a new version brings changed default rules, OBS-Talk merges them into your rules file the next time it starts. It adds only constructs whose **name** is not in your file yet, so your own rules and your changes to default rules are kept.
 - If your rules file has an error at that moment, the merge waits until the file loads again.
@@ -1049,7 +1143,7 @@ Look at the Activity list in the [[Status Window]] or the live view of the [[CLI
 - **No audio source in the current scene matches ...**: the name after mute or unmute is not an audio source of the scene OBS is showing. See [[Audio Commands]].
 - **No source in the current scene matches ...**, **Cannot enable ...: it is not a source in the current scene**: the name after enable, disable, unhide or hide is not a source of the scene OBS is showing. See [[Source Commands]].
 - **No media source in the current scene matches ...**, **... is not playing**, **No media is playing in the current scene**: the name after play, pause, resume or restart is not a media source of the scene OBS is showing, or it is not playing. See [[Media Commands]].
-
+- **No video source and setting in the current scene matches ...**, **... has no ... setting**, **... is already at its maximum**: the words do not name a setting and a video source of the scene OBS is showing, the camera does not have that setting, or it cannot go further. See [[Video Commands]].
 - **No rule handles the command ...**: the phrase exists but no rule acts on its command. Check the rule's name and the command name in the phrase (see [[Adding Your Own Voice Command]]).
 - No **Speech command** line at all: the phrase did not match. Compare **Speech > Last heard** with [[Your Speech Commands Right Now]].
 - The request was sent, but **OBS > Last error** shows an error: OBS refused the request, for example because there is no stream key or the scene no longer exists. The error says why.
@@ -1360,6 +1454,74 @@ Inside a line: `**bold**`, a pair of backquotes for code, `[[Topic Title]]` or `
 				const auto state = std::find_if(mediaStates.begin(), mediaStates.end(), [&](const auto& row) { return row.first == source; });
 				m += L"- Source **" + Escape(source) + L"**" + (state != mediaStates.end() ? L" (" + Escape(state->second) + L")" : L"") +
 					L": " + QuotedList(names) + L"\n";
+			}
+		}
+
+		m += L"## Video sources and settings\n";
+		Rows videoWordings, videoResets, videoSettingNames, videoSources, videoControls;
+		const bool videoWordingsOk = QueryRows(
+			L"(do-for-all-facts ((?f video-adjust-wording)) TRUE (printout t \"@@\" (nth$ 1 ?f:implied) \"|\" (nth$ 2 ?f:implied) \"|\" "
+			L"(nth$ 3 ?f:implied) \"|\" (nth$ 4 ?f:implied) \"|\" (nth$ 5 ?f:implied) crlf))",
+			videoWordings);
+		QueryRows(L"(do-for-all-facts ((?f video-reset-wording)) TRUE (printout t \"@@\" (nth$ 1 ?f:implied) \"|\" (nth$ 2 ?f:implied) crlf))", videoResets);
+		QueryRows(L"(do-for-all-facts ((?f video-setting-name)) TRUE (printout t \"@@\" (nth$ 1 ?f:implied) \"|\" (nth$ 2 ?f:implied) crlf))", videoSettingNames);
+		const bool videoSourcesOk = QueryRows(
+			L"(do-for-all-facts ((?f obs-video-source)) TRUE (printout t \"@@\" (nth$ 1 ?f:implied) \"|\" (nth$ 2 ?f:implied) crlf))", videoSources);
+		QueryRows(L"(do-for-all-facts ((?f obs-video-control)) TRUE (printout t \"@@\" (nth$ 1 ?f:implied) \"|\" (nth$ 2 ?f:implied) \" (\" (nth$ 3 ?f:implied) \")\" crlf))",
+			videoControls);
+		if (!videoWordingsOk || !videoSourcesOk || videoWordings.empty())
+			m += L"> The video phrases cannot be listed: the rules have no video-adjust wordings. See [[Video Commands]] and [[Default Rules and Updates]].\n";
+		else if (videoSources.empty())
+			m += L"> No video sources are known. OBS-Talk reads the video sources of the current scene from OBS when it is connected. See [[Video Commands]].\n";
+		else
+		{
+			// Words joined with single spaces, skipping empty ones.
+			auto join = [](std::initializer_list<std::wstring> words)
+			{
+				std::wstring out;
+				for (const std::wstring& w : words)
+					if (!w.empty()) out += (out.empty() ? L"" : L" ") + w;
+				return out;
+			};
+			// A wording row is "action|order|before|between|after"; it becomes "before SETTING between NAME after".
+			Rows forms;
+			for (const auto& [action, rest] : videoWordings)
+			{
+				std::vector<std::wstring> parts;
+				size_t from = 0;
+				for (size_t bar; (bar = rest.find(L'|', from)) != std::wstring::npos; from = bar + 1)
+					parts.push_back(rest.substr(from, bar - from));
+				parts.push_back(rest.substr(from));
+				if (parts.size() != 4) continue;
+				forms.emplace_back(action, parts[0] == L"source-first"
+					? join({ parts[1], L"NAME", parts[2], L"SETTING", parts[3] })
+					: join({ parts[1], L"SETTING", parts[2], L"NAME", parts[3] }));
+			}
+			const std::wstring example = !forms.empty() && !videoSettingNames.empty()
+				? forms.front().second.substr(0, forms.front().second.find(L"SETTING")) + videoSettingNames.front().second + L" of " +
+					videoSources.front().second
+				: videoSources.front().second;
+			m += L"Say a wording with SETTING replaced by a setting word and NAME by a spoken video source name, for example \"" +
+				Escape(example) + L"\". Each step is 5% of the setting's full range.\n";
+			for (const auto& [action, wordings] : Group(forms))
+				m += L"- **" + Escape(action) + L"**: " + QuotedList(wordings) + L"\n";
+			std::vector<std::wstring> resets;
+			for (const auto& [before, after] : videoResets)
+				resets.push_back(join({ before, L"NAME", after }));
+			if (!resets.empty())
+				m += L"- **reset all settings**: " + QuotedList(resets) + L"\n";
+			for (const auto& [setting, words] : Group(videoSettingNames))
+				m += L"- Setting **" + Escape(setting) + L"**: " + QuotedList(words) + L"\n";
+			const auto controls = Group(videoControls);
+			for (const auto& [source, names] : Group(videoSources))
+			{
+				const auto it = std::find_if(controls.begin(), controls.end(), [&](const auto& g) { return g.first == source; });
+				std::wstring settings;
+				if (it != controls.end())
+					for (const std::wstring& c : it->second)
+						settings += (settings.empty() ? L"" : L", ") + Escape(c);
+				m += L"- Source **" + Escape(source) + L"**: " + QuotedList(names) +
+					(settings.empty() ? L"" : L"; settings: " + settings) + L"\n";
 			}
 		}
 

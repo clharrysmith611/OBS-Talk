@@ -18,6 +18,7 @@
 #include "Toast.h"
 #include "Updater.h"
 #include "Version.h"
+#include "VideoSettings.h"
 
 #include <commctrl.h>
 #include <algorithm>
@@ -49,6 +50,7 @@
 #define WM_APP_OBS_SCENE_SOURCES    (WM_APP + 14)   // lParam is a heap-allocated std::map<std::wstring, std::vector<ObsWebSocket::SceneSource>>
 #define WM_APP_OBS_SCENE_ITEM_ENABLED (WM_APP + 15) // lParam is a heap-allocated SceneItemEnabledUpdate
 #define WM_APP_OBS_MEDIA_SOURCES    (WM_APP + 16)   // lParam is a heap-allocated MediaSourcesUpdate
+// WM_APP + 17 is VideoSettings::WM_APP_VIDEO_TASK.
 
 constexpr UINT_PTR ObsStatusTimer = 1;
 
@@ -765,6 +767,12 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
                 delete payload;
             }
         };
+        VideoSettings::Initialize(hWnd, g_obs);
+        g_obs.OnVideoSources = [](const std::wstring& sceneName, const std::vector<ObsWebSocket::VideoSource>& sources)
+        {
+            if (g_closing) return;
+            VideoSettings::PostVideoSources(sceneName, sources);
+        };
         g_obs.OnSceneSources = [hWnd](const std::map<std::wstring, std::vector<ObsWebSocket::SceneSource>>& sources)
         {
             if (g_closing) return;
@@ -797,6 +805,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
                 PublishAudioSources(g_audioScene, g_audioSources);
             if (!g_mediaScene.empty())
                 PublishMediaSources(g_mediaScene, g_mediaSources);
+            VideoSettings::RepublishNames();
             PublishSceneItems();
         });
         StatusWindow::SetValue(L"Scenes", L"Spoken names", SceneNames::Summary());
@@ -844,6 +853,12 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
                 return false;
             }
             return true;
+        });
+
+        // CLIPS rules change video settings with (video-adjust "Source" setting action).
+        ClipsEngine::SetVideoAdjustHandler([](const std::string& source, const std::string& setting, const std::string& action)
+        {
+            return VideoSettings::Adjust(source, setting, action);
         });
 
         // Speech commands: each recognized phrase goes to the CLIPS rules (ClipsEngine::Heard).
@@ -966,6 +981,9 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
             else
                 LOG_DEBUG(L"Ignored the media sources of scene \"" + update->scene + L"\": not connected to OBS");
         }
+        break;
+    case VideoSettings::WM_APP_VIDEO_TASK:
+        VideoSettings::RunPosted(lParam);
         break;
     case WM_APP_OBS_REQUEST_DONE:
         {
@@ -1163,6 +1181,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
         ObsConnection::Shutdown();
         AudioSettings::Shutdown();
         SceneNames::Shutdown();
+        VideoSettings::Shutdown();
         g_obs.Disconnect();
         ClipsEngine::Shutdown();
         if (g_hFont)
@@ -1271,6 +1290,7 @@ void UpdateConnectionUi(HWND hWnd)
         g_mediaSources.clear();
         ClipsEngine::SetStateFact(L"obs-media-source", L"");
         ClipsEngine::SetStateFact(L"obs-media-state", L"");
+        VideoSettings::OnConnectionChanged(false);
         StatusWindow::SetValue(L"OBS", L"Recording", L"Unknown (not connected)");
         StatusWindow::SetValue(L"OBS", L"Streaming", L"Unknown (not connected)");
         StatusWindow::SetValue(L"Scenes", L"Current scene", L"Unknown (not connected)");

@@ -18,6 +18,12 @@ typedef int (*ot_action_fn)(void *ctx, const char *action);
 /* Handler for the CLIPS function (app-action "name") in every environment.
    Without a handler, app-action returns FALSE. */
 void  ot_set_action_handler(ot_action_fn fn, void *ctx);
+/* Changes a video setting of a source: source (OBS input name), setting such as "brightness" (or "all" to reset
+   every setting) and action "increase", "decrease" or "reset". Returns 0 when the change was not started. */
+typedef int (*ot_video_fn)(void *ctx, const char *source, const char *setting, const char *action);
+/* Handler for the CLIPS function (video-adjust "Source" setting action) in every
+   environment. Without a handler, video-adjust returns FALSE. */
+void  ot_set_video_handler(ot_video_fn fn, void *ctx);
 /* CLIPS version, e.g. "6.4.2". */
 const char *ot_version(void);
 /* Creates an environment. Error and warning text goes to errFn; text the

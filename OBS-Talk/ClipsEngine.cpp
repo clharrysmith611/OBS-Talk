@@ -41,6 +41,7 @@ namespace
 	std::map<std::wstring, std::vector<std::wstring>> g_stateFacts;  // relation -> facts kept by SetStateFacts
 	std::function<bool(const std::string&, const std::string&)> g_obsRequest;
 	std::function<bool(const std::string&)> g_appAction;
+	std::function<bool(const std::string&, const std::string&, const std::string&)> g_videoAdjust;
 	std::function<void(const std::vector<std::wstring>&)> g_onCommandPhrases;
 	std::vector<std::wstring> g_commandPhrases;         // last phrases sent to g_onCommandPhrases
 
@@ -212,6 +213,36 @@ namespace
 		return done ? 1 : 0;
 	}
 
+	// (video-adjust "Source" setting action) from a rule; see SetVideoAdjustHandler.
+	int VideoAdjust(void*, const char* source, const char* setting, const char* action)
+	{
+		const std::string sourceName = source ? source : "";
+		const std::string settingName = setting ? setting : "";
+		const std::string actionName = action ? action : "";
+		LOG_INFO("Rule requested video-adjust \"" + sourceName + "\" " + settingName + " " + actionName);
+		const std::wstring call = L"(video-adjust \"" + FromUtf8(sourceName) + L"\" " + FromUtf8(settingName) + L" " +
+								  FromUtf8(actionName) + L")";
+		if (!g_videoAdjust)
+		{
+			LOG_WARN("video-adjust ignored: no video handler");
+			StatusWindow::AddEvent(L"CLIPS out", call + L" ignored: no video handler");
+			return 0;
+		}
+		bool started = false;
+		try
+		{
+			started = g_videoAdjust(sourceName, settingName, actionName);
+		}
+		catch (const std::exception& e)
+		{
+			LOG_ERROR(std::string("video-adjust failed: ") + e.what());
+			StatusWindow::AddEvent(L"CLIPS out", call + L" failed: " + FromUtf8(e.what()));
+			return 0;
+		}
+		StatusWindow::AddEvent(L"CLIPS out", call + (started ? L" -> started" : L" -> not started"));
+		return started ? 1 : 0;
+	}
+
 	// Retracts every fact of the relation and asserts 'facts'; false when an assert failed.
 	bool ApplyStateFact(const std::wstring& relation, const std::vector<std::wstring>& facts)
 	{
@@ -265,8 +296,8 @@ namespace
 	}
 
 	// Sends the phrases of the (speech-command (phrase ...)), (scene-switch-phrase (phrase ...)),
-	// (audio-mute-phrase (phrase ...)), (source-enable-phrase (phrase ...)) and (media-control-phrase (phrase ...)) facts
-	// to the speech recognizer when they changed.
+	// (audio-mute-phrase (phrase ...)), (source-enable-phrase (phrase ...)), (media-control-phrase (phrase ...)) and
+	// (video-adjust-phrase (phrase ...)) facts to the speech recognizer when they changed.
 	void NotifyCommandPhrases()
 	{
 		if (!g_onCommandPhrases || !g_env) return;
@@ -276,6 +307,7 @@ namespace
 		ot_fact_slot_strings(g_env, "audio-mute-phrase", "phrase", AddCommandPhrase, &found);
 		ot_fact_slot_strings(g_env, "source-enable-phrase", "phrase", AddCommandPhrase, &found);
 		ot_fact_slot_strings(g_env, "media-control-phrase", "phrase", AddCommandPhrase, &found);
+		ot_fact_slot_strings(g_env, "video-adjust-phrase", "phrase", AddCommandPhrase, &found);
 		std::vector<std::wstring> phrases(found.begin(), found.end());
 		StatusWindow::SetValue(L"Speech", L"Command phrases", std::to_wstring(phrases.size()));
 		if (phrases == g_commandPhrases) return;
@@ -512,6 +544,17 @@ std::wstring DefaultRulesText()
 		L";                             scene and its nested scenes and groups.\n"
 		L";     (obs-media-state \"Source\" state)  its play state: playing, paused,\n"
 		L";                             stopped, ended, opening, buffering, error or none.\n"
+		L";     (obs-video-source \"Source\" \"spoken name\")  one fact per spoken name of\n"
+		L";                             each source with video (camera, media file,\n"
+		L";                             image, capture, ...) in the current scene and its\n"
+		L";                             nested scenes and groups.\n"
+		L";     (obs-video-control \"Source\" setting hardware|filter)  each video setting\n"
+		L";                             OBS-Talk can change on that source: brightness,\n"
+		L";                             contrast, hue, saturation, sharpness, gamma,\n"
+		L";                             white-balance, backlight-compensation, gain,\n"
+		L";                             exposure, focus, zoom, pan, tilt, roll, iris or\n"
+		L";                             opacity; hardware = in the camera itself, filter\n"
+		L";                             = with a filter OBS-Talk adds to the source.\n"
 		L"; - (assert (switch-scene \"Scene\")) switches OBS to that scene (SCENES below).\n"
 		L"; - (assert (mute-audio \"Source\")) / (assert (unmute-audio \"Source\")) mutes /\n"
 		L";   unmutes an OBS audio source (AUDIO below).\n"
@@ -519,6 +562,11 @@ std::wstring DefaultRulesText()
 		L";   shows / hides a source in the current scene (SOURCES below).\n"
 		L"; - (assert (play-media \"Source\")), (pause-media ...), (stop-media ...) and\n"
 		L";   (restart-media ...) control a media source (MEDIA below).\n"
+		L"; - (assert (adjust-video \"Source\" setting increase|decrease|reset)) changes a\n"
+		L";   video setting of a source by 5% of its full range or restores its\n"
+		L";   default; setting all with reset restores every setting (VIDEO below).\n"
+		L";   It calls (video-adjust \"Source\" setting action), which returns TRUE\n"
+		L";   when the change was started and FALSE when it cannot be done.\n"
 		L"; - (obs-request \"RequestType\") sends an obs-websocket v5 request to OBS,\n"
 		L";   such as \"StartRecord\". Pass requestData as a JSON string:\n"
 		L";   (obs-request \"SetCurrentProgramScene\" \"{\\\"sceneName\\\":\\\"Game\\\"}\")\n"
@@ -1355,6 +1403,182 @@ std::wstring DefaultRuleConstructs()
 		L"   (printout t \"No media is playing in the current scene\" crlf))\n"
 		L"\n"
 		L"; ============================================================================\n"
+		L"; VIDEO\n"
+		L"; ============================================================================\n"
+		L"; OBS-Talk asserts (obs-video-source \"OBS source name\" \"spoken name\") for\n"
+		L"; every source with video in the current scene (cameras, media files such as\n"
+		L"; MP4, images such as JPG, browser sources, captures, ...; with its nested\n"
+		L"; scenes and groups) and (obs-video-control \"OBS source name\" setting\n"
+		L"; hardware|filter) for every setting OBS-Talk can change on it: hardware\n"
+		L"; settings in the camera itself (brightness, contrast, hue, saturation,\n"
+		L"; sharpness, gamma, white-balance, backlight-compensation, gain, exposure,\n"
+		L"; focus, zoom, pan, tilt, roll, iris; only those the camera supports),\n"
+		L"; filter settings with the \"OBS-Talk Color Correction\" filter (brightness,\n"
+		L"; contrast, hue, saturation, gamma, opacity) or the \"OBS-Talk Sharpen\" filter\n"
+		L"; (sharpness) that OBS-Talk adds to the source. Each video-adjust-wording\n"
+		L"; around a setting name and a spoken source name (\"increase brightness of\n"
+		L"; camera\") and each video-reset-wording around a spoken source name (\"reset\n"
+		L"; camera\") becomes a video-adjust-phrase that the recognizer listens for.\n"
+		L"; Saying it asserts (adjust-video \"OBS source name\" setting action), and\n"
+		L"; (video-adjust \"OBS source name\" setting increase|decrease|reset) changes the\n"
+		L"; setting by 5% of its full range or restores its default (setting all with\n"
+		L"; reset restores every setting of the source).\n"
+		L"\n"
+		L"; A spoken phrase, the OBS video source it names and what it does to which setting.\n"
+		L"(deftemplate video-adjust-phrase \"A spoken phrase (lowercase, no punctuation), the OBS video source it names, the setting (or all) and whether it increases, decreases or resets it.\"\n"
+		L"   (slot phrase (type STRING))\n"
+		L"   (slot source (type STRING))\n"
+		L"   (slot setting (type SYMBOL))\n"
+		L"   (slot action (type SYMBOL) (allowed-symbols increase decrease reset)))\n"
+		L"\n"
+		L"; The words said for each video setting: (video-setting-name setting \"words\").\n"
+		L"(deffacts video-setting-names \"The words said for each video setting (lowercase, no punctuation).\"\n"
+		L"   (video-setting-name brightness \"brightness\")\n"
+		L"   (video-setting-name contrast \"contrast\")\n"
+		L"   (video-setting-name hue \"hue\")\n"
+		L"   (video-setting-name hue \"tint\")\n"
+		L"   (video-setting-name saturation \"saturation\")\n"
+		L"   (video-setting-name saturation \"color saturation\")\n"
+		L"   (video-setting-name saturation \"color\")\n"
+		L"   (video-setting-name sharpness \"sharpness\")\n"
+		L"   (video-setting-name gamma \"gamma\")\n"
+		L"   (video-setting-name white-balance \"white balance\")\n"
+		L"   (video-setting-name white-balance \"color temperature\")\n"
+		L"   (video-setting-name backlight-compensation \"backlight compensation\")\n"
+		L"   (video-setting-name backlight-compensation \"backlight\")\n"
+		L"   (video-setting-name gain \"gain\")\n"
+		L"   (video-setting-name exposure \"exposure\")\n"
+		L"   (video-setting-name focus \"focus\")\n"
+		L"   (video-setting-name zoom \"zoom\")\n"
+		L"   (video-setting-name pan \"pan\")\n"
+		L"   (video-setting-name tilt \"tilt\")\n"
+		L"   (video-setting-name roll \"roll\")\n"
+		L"   (video-setting-name iris \"iris\")\n"
+		L"   (video-setting-name iris \"aperture\")\n"
+		L"   (video-setting-name opacity \"opacity\"))\n"
+		L"\n"
+		L"; Words said around a setting name and a spoken video source name:\n"
+		L"; (video-adjust-wording increase|decrease|reset setting-first|source-first \"before\" \"between\" \"after\").\n"
+		L"; setting-first: before SETTING between NAME after, e.g. \"increase the brightness of camera\";\n"
+		L"; source-first: before NAME between SETTING after, e.g. \"camera brightness up\". \"\" for none.\n"
+		L"(deffacts video-adjust-wordings \"Words said around a video setting name and a spoken video source name to increase, decrease or reset the setting (lowercase, no punctuation; an empty string for none).\"\n"
+		L"   (video-adjust-wording increase setting-first \"increase\" \"of\" \"\")\n"
+		L"   (video-adjust-wording increase setting-first \"increase the\" \"of\" \"\")\n"
+		L"   (video-adjust-wording increase setting-first \"increase the\" \"of the\" \"\")\n"
+		L"   (video-adjust-wording increase setting-first \"raise\" \"of\" \"\")\n"
+		L"   (video-adjust-wording increase setting-first \"raise the\" \"of\" \"\")\n"
+		L"   (video-adjust-wording increase setting-first \"turn up\" \"of\" \"\")\n"
+		L"   (video-adjust-wording increase setting-first \"turn up the\" \"of\" \"\")\n"
+		L"   (video-adjust-wording increase setting-first \"turn up the\" \"of the\" \"\")\n"
+		L"   (video-adjust-wording increase source-first \"increase\" \"\" \"\")\n"
+		L"   (video-adjust-wording increase source-first \"turn up\" \"\" \"\")\n"
+		L"   (video-adjust-wording increase source-first \"\" \"\" \"up\")\n"
+		L"   (video-adjust-wording decrease setting-first \"decrease\" \"of\" \"\")\n"
+		L"   (video-adjust-wording decrease setting-first \"decrease the\" \"of\" \"\")\n"
+		L"   (video-adjust-wording decrease setting-first \"decrease the\" \"of the\" \"\")\n"
+		L"   (video-adjust-wording decrease setting-first \"lower\" \"of\" \"\")\n"
+		L"   (video-adjust-wording decrease setting-first \"lower the\" \"of\" \"\")\n"
+		L"   (video-adjust-wording decrease setting-first \"reduce\" \"of\" \"\")\n"
+		L"   (video-adjust-wording decrease setting-first \"reduce the\" \"of\" \"\")\n"
+		L"   (video-adjust-wording decrease setting-first \"turn down\" \"of\" \"\")\n"
+		L"   (video-adjust-wording decrease setting-first \"turn down the\" \"of\" \"\")\n"
+		L"   (video-adjust-wording decrease setting-first \"turn down the\" \"of the\" \"\")\n"
+		L"   (video-adjust-wording decrease source-first \"decrease\" \"\" \"\")\n"
+		L"   (video-adjust-wording decrease source-first \"lower\" \"\" \"\")\n"
+		L"   (video-adjust-wording decrease source-first \"turn down\" \"\" \"\")\n"
+		L"   (video-adjust-wording decrease source-first \"\" \"\" \"down\")\n"
+		L"   (video-adjust-wording reset setting-first \"reset\" \"of\" \"\")\n"
+		L"   (video-adjust-wording reset setting-first \"reset the\" \"of\" \"\")\n"
+		L"   (video-adjust-wording reset setting-first \"reset the\" \"of the\" \"\")\n"
+		L"   (video-adjust-wording reset setting-first \"restore\" \"of\" \"\")\n"
+		L"   (video-adjust-wording reset setting-first \"restore the\" \"of\" \"\")\n"
+		L"   (video-adjust-wording reset source-first \"reset\" \"\" \"\"))\n"
+		L"\n"
+		L"; Words said before and after a spoken video source name to reset all its video settings:\n"
+		L"; (video-reset-wording \"words before\" \"words after\"); \"\" for none.\n"
+		L"(deffacts video-reset-wordings \"Words said before and after a spoken video source name to restore all its video settings to their defaults (lowercase, no punctuation; an empty string for none).\"\n"
+		L"   (video-reset-wording \"reset\" \"\")\n"
+		L"   (video-reset-wording \"reset the\" \"\")\n"
+		L"   (video-reset-wording \"reset\" \"settings\")\n"
+		L"   (video-reset-wording \"reset the\" \"settings\")\n"
+		L"   (video-reset-wording \"reset all\" \"settings\")\n"
+		L"   (video-reset-wording \"reset\" \"to defaults\")\n"
+		L"   (video-reset-wording \"restore\" \"defaults\")\n"
+		L"   (video-reset-wording \"restore the\" \"defaults\"))\n"
+		L"\n"
+		L"; Joins words with single spaces, skipping empty strings.\n"
+		L"(deffunction obs-join-words ($?words) \"Joins the non-empty strings in ?words with single spaces.\"\n"
+		L"   (bind ?out \"\")\n"
+		L"   (foreach ?w ?words\n"
+		L"      (if (neq ?w \"\") then (bind ?out (if (eq ?out \"\") then ?w else (str-cat ?out \" \" ?w)))))\n"
+		L"   ?out)\n"
+		L"\n"
+		L"; Makes a phrase for every spoken video source name, setting it has, name of that setting and wording; it goes away with the source.\n"
+		L"(defrule make-video-adjust-phrases \"Makes a video-adjust-phrase for every spoken video source name, obs-video-control of the source, video-setting-name and video-adjust-wording.\"\n"
+		L"   (logical (obs-video-source ?source ?spoken)\n"
+		L"            (obs-video-control ?source ?setting ?)\n"
+		L"            (video-setting-name ?setting ?name)\n"
+		L"            (video-adjust-wording ?action ?order ?before ?between ?after))\n"
+		L"   =>\n"
+		L"   (assert (video-adjust-phrase (phrase (if (eq ?order source-first)\n"
+		L"                                           then (obs-join-words ?before ?spoken ?between ?name ?after)\n"
+		L"                                           else (obs-join-words ?before ?name ?between ?spoken ?after)))\n"
+		L"                                (source ?source) (setting ?setting) (action ?action))))\n"
+		L"\n"
+		L"; Makes a reset-everything phrase for every spoken video source name and video-reset-wording.\n"
+		L"(defrule make-video-reset-phrases \"Makes a video-adjust-phrase that resets every setting for each spoken video source name and video-reset-wording.\"\n"
+		L"   (logical (obs-video-source ?source ?spoken)\n"
+		L"            (video-reset-wording ?before ?after))\n"
+		L"   =>\n"
+		L"   (assert (video-adjust-phrase (phrase (obs-join-words ?before ?spoken ?after))\n"
+		L"                                (source ?source) (setting all) (action reset))))\n"
+		L"\n"
+		L"; Turns a heard video phrase into (adjust-video \"OBS source name\" setting action).\n"
+		L"(defrule speech-to-video-adjust \"Turns a heard video-adjust-phrase into (adjust-video <OBS source name> <setting> <action>).\"\n"
+		L"   (declare (salience 9))\n"
+		L"   ?h <- (speech-heard ?text)\n"
+		L"   (video-adjust-phrase (phrase ?text) (source ?source) (setting ?setting) (action ?action))\n"
+		L"   =>\n"
+		L"   (retract ?h)\n"
+		L"   (assert (adjust-video ?source ?setting ?action))\n"
+		L"   (printout t \"Speech command \\\"\" ?text \"\\\": \" ?action \" \" ?setting \" of \" ?source crlf))\n"
+		L"\n"
+		L"; Whether a heard phrase starts like a video command.\n"
+		L"(deffunction video-adjust-words-p (?text) \"Returns TRUE when ?text starts with an increase, decrease or reset word of the video commands.\"\n"
+		L"   (foreach ?w (create$ \"increase \" \"decrease \" \"raise \" \"lower \" \"reduce \" \"turn up \" \"turn down \" \"reset \" \"restore \")\n"
+		L"      (if (eq (str-index ?w ?text) 1) then (return TRUE)))\n"
+		L"   FALSE)\n"
+		L"\n"
+		L"; Says so when an increase, decrease or reset phrase names no video source or setting of the current scene.\n"
+		L"(defrule video-adjust-source-not-found \"Says so when a heard phrase starts with an increase, decrease or reset word but names no video source and setting in the current scene.\"\n"
+		L"   (declare (salience -5))\n"
+		L"   ?h <- (speech-heard ?text)\n"
+		L"   (test (video-adjust-words-p ?text))\n"
+		L"   =>\n"
+		L"   (retract ?h)\n"
+		L"   (printout t \"No video source and setting in the current scene matches \\\"\" ?text \"\\\"\" crlf))\n"
+		L"\n"
+		L"; A setting symbol as words: white-balance -> \"white balance\".\n"
+		L"(deffunction video-setting-label (?setting) \"Returns the setting symbol ?setting as words (hyphens become spaces).\"\n"
+		L"   (bind ?label (str-cat ?setting))\n"
+		L"   (bind ?i (str-index \"-\" ?label))\n"
+		L"   (while ?i do\n"
+		L"      (bind ?label (str-cat (sub-string 1 (- ?i 1) ?label) \" \" (sub-string (+ ?i 1) (str-length ?label) ?label)))\n"
+		L"      (bind ?i (str-index \"-\" ?label)))\n"
+		L"   ?label)\n"
+		L"\n"
+		L"; Changes a video setting of a source: the change itself is done by OBS-Talk, which reports the result.\n"
+		L"(defrule adjust-video \"Increases, decreases or resets the setting of the OBS video source in (adjust-video <OBS source name> <setting> <action>).\"\n"
+		L"   ?a <- (adjust-video ?source ?setting ?action)\n"
+		L"   =>\n"
+		L"   (retract ?a)\n"
+		L"   (bind ?what (if (eq ?setting all) then \"the video settings\" else (str-cat \"the \" (video-setting-label ?setting))))\n"
+		L"   (if (video-adjust ?source ?setting ?action)\n"
+		L"      then (printout t (switch ?action (case increase then \"Increasing \") (case decrease then \"Decreasing \") (default \"Resetting \"))\n"
+		L"                     ?what \" of \" ?source crlf)\n"
+		L"      else (printout t \"Cannot \" ?action \" \" ?what \" of \" ?source \": not connected to OBS, or the source does not have that setting\" crlf)))\n"
+		L"\n"
+		L"; ============================================================================\n"
 		L"; OBS-TALK WINDOW\n"
 		L"; ============================================================================\n"
 		L"\n"
@@ -1401,6 +1625,7 @@ void Initialize()
 	LOG_INFO(L"Starting CLIPS " + FromUtf8(ot_version()));
 	ot_set_request_handler(ObsRequest, nullptr);
 	ot_set_action_handler(AppAction, nullptr);
+	ot_set_video_handler(VideoAdjust, nullptr);
 	const bool existed = GetFileAttributesW(RulesPath().c_str()) != INVALID_FILE_ATTRIBUTES;
 	std::wstring err;
 	Reload(err);
@@ -1653,6 +1878,11 @@ void SetObsRequestHandler(std::function<bool(const std::string& requestType, con
 void SetAppActionHandler(std::function<bool(const std::string& action)> handler)
 {
 	g_appAction = std::move(handler);
+}
+
+void SetVideoAdjustHandler(std::function<bool(const std::string& source, const std::string& setting, const std::string& action)> handler)
+{
+	g_videoAdjust = std::move(handler);
 }
 
 void SetCommandPhrasesHandler(std::function<void(const std::vector<std::wstring>& phrases)> handler)

@@ -70,6 +70,9 @@ namespace ClipsEngine
 	// Handler for the CLIPS function (app-action "name"), which runs an OBS-Talk action such as
 	// "show-main-window". Return false when the action is unknown or could not be started.
 	void SetAppActionHandler(std::function<bool(const std::string& action)> handler);
+	// Handler for the CLIPS function (video-adjust "Source" setting action), which changes a video setting of a source
+	// (see VideoSettings::Adjust). Return false when the change could not be started.
+	void SetVideoAdjustHandler(std::function<bool(const std::string& source, const std::string& setting, const std::string& action)> handler);
 	// Called now and whenever they change with the phrases of every (speech-command (phrase ...)) and
 	// (scene-switch-phrase (phrase ...)) fact in working memory, normalized like Heard, so the speech recognizer
 	// can listen for them as commands.

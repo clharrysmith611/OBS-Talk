@@ -63,6 +63,28 @@ static void OtAppAction(Environment *env, UDFContext *context, UDFValue *returnV
    returnValue->lexemeValue = CreateBoolean(env, done);
 }
 
+static ot_video_fn g_otVideoFn = NULL;
+static void *g_otVideoCtx = NULL;
+
+void ot_set_video_handler(ot_video_fn fn, void *ctx)
+{
+   g_otVideoFn = fn;
+   g_otVideoCtx = ctx;
+}
+
+/* (video-adjust "Source" setting increase|decrease|reset) -> TRUE when OBS-Talk started the change. */
+static void OtVideoAdjust(Environment *env, UDFContext *context, UDFValue *returnValue)
+{
+   UDFValue source, setting, action;
+   bool done;
+   if (! UDFFirstArgument(context, LEXEME_BITS, &source)) return;
+   if (! UDFNextArgument(context, LEXEME_BITS, &setting)) return;
+   if (! UDFNextArgument(context, LEXEME_BITS, &action)) return;
+   done = g_otVideoFn && g_otVideoFn(g_otVideoCtx, source.lexemeValue->contents, setting.lexemeValue->contents,
+                                     action.lexemeValue->contents) != 0;
+   returnValue->lexemeValue = CreateBoolean(env, done);
+}
+
 static bool OtErrQuery(Environment *env, const char *name, void *ctx)
 {
    OtContext *c = (OtContext *) ctx;
@@ -106,6 +128,7 @@ void *ot_create(ot_text_fn errFn, void *errCtx, ot_text_fn outFn, void *outCtx)
 	  RemoveUDF(env, kOtBlocked[i]);
    AddUDF(env, "obs-request", "b", 1, 2, ";sy;s", OtObsRequest, "OtObsRequest", NULL);
    AddUDF(env, "app-action", "b", 1, 1, "sy", OtAppAction, "OtAppAction", NULL);
+   AddUDF(env, "video-adjust", "b", 3, 3, "sy", OtVideoAdjust, "OtVideoAdjust", NULL);
    return env;
 }
 

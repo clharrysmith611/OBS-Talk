@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstring>
 #include <vector>
 
 #pragma comment(lib, "winhttp.lib")
@@ -42,6 +43,8 @@ namespace
 
 	// OBS_SOURCE_CONTROLLABLE_MEDIA in OBS's source output flags (inputKindCaps): the input can be played, paused and stopped.
 	constexpr long long ControllableMediaCap = 1LL << 13;
+	// OBS_SOURCE_VIDEO in OBS's source output flags (inputKindCaps): the input has video.
+	constexpr long long VideoCap = 1LL << 0;
 
 	constexpr USHORT CloseCodeAuthenticationFailed = 4009;
 
@@ -147,6 +150,16 @@ namespace
 			kind.erase(v);
 		return kind == "ffmpeg_source" || kind == "vlc_source" || kind == "slideshow";
 	}
+
+	// Whether an inputKind only has audio, for obs-websocket versions without inputKindCaps: the audio capture inputs of
+	// Windows, macOS and Linux, and any kind with "audio" in its name.
+	bool IsAudioOnlyKind(const std::string& kind)
+	{
+		for (const char* prefix : { "wasapi_", "coreaudio_", "pulse_", "alsa_", "jack_", "sndio_" })
+			if (kind.compare(0, strlen(prefix), prefix) == 0)
+				return true;
+		return kind.find("audio") != std::string::npos;
+	}
 }
 
 ObsWebSocket::~ObsWebSocket()
@@ -214,9 +227,72 @@ bool ObsWebSocket::SendRequest(const std::string& requestType, const json& reque
 	return false;
 }
 
+bool ObsWebSocket::SendRequestWithResponse(const std::string& requestType, const json& requestData, ResponseHandler handler)
+{
+	if (!m_identified)
+	{
+		LOG_WARN("Request " + requestType + " not sent: not connected to OBS");
+		return false;
+	}
+
+	// The handler is registered before sending, so a fast response always finds it.
+	const std::string requestId = std::to_string(m_nextRequestId++);
+	{
+		std::lock_guard<std::mutex> lock(m_responseMutex);
+		m_responseHandlers[requestId] = std::move(handler);
+	}
+	json d = {
+		{ "requestType", requestType },
+		{ "requestId", requestId },
+	};
+	if (!requestData.is_null())
+		d["requestData"] = requestData;
+
+	LOG_DEBUG("Sending request " + requestType + " (id " + requestId + ", response handled by the caller)" +
+			  (requestData.is_null() ? std::string() : " data " + requestData.dump()));
+	if (SendJson({ { "op", OpRequest }, { "d", d } }))
+		return true;
+	LOG_ERROR("Sending request " + requestType + " failed");
+	std::lock_guard<std::mutex> lock(m_responseMutex);
+	m_responseHandlers.erase(requestId);
+	return false;
+}
+
+bool ObsWebSocket::HandleResponseCallback(const std::string& requestId, bool succeeded, const json& status, const json& data)
+{
+	ResponseHandler handler;
+	{
+		std::lock_guard<std::mutex> lock(m_responseMutex);
+		const auto it = m_responseHandlers.find(requestId);
+		if (it == m_responseHandlers.end())
+			return false;
+		handler = std::move(it->second);
+		m_responseHandlers.erase(it);
+	}
+	const int code = status.contains("code") && status["code"].is_number_integer() ? status["code"].get<int>() : 0;
+	const std::wstring comment = Utf8ToWide(StringMember(status, "comment"));
+	LOG_DEBUG("Response to request id " + requestId + (succeeded ? " succeeded" : " failed with code " + std::to_string(code)));
+	if (!handler)
+		return true;
+	try
+	{
+		handler(succeeded, code, comment, data.is_object() ? data : json::object());
+	}
+	catch (const std::exception& e)
+	{
+		LOG_ERROR("The response handler of request id " + requestId + " failed: " + e.what());
+	}
+	return true;
+}
+
 void ObsWebSocket::Run(std::wstring host, INTERNET_PORT port, std::string password)
 {
 	LOG_DEBUG(L"WebSocket worker thread started");
+	{
+		std::lock_guard<std::mutex> lock(m_responseMutex);
+		m_responseHandlers.clear();
+	}
+	m_scanInputs.clear();
 	m_audioRequests.clear();
 	m_audioPending = 0;
 	m_audioScanDone = false;
@@ -247,6 +323,12 @@ void ObsWebSocket::Run(std::wstring host, INTERNET_PORT port, std::string passwo
 	{
 		std::lock_guard<std::mutex> lock(m_handleMutex);
 		CloseHandles();
+	}
+	{
+		std::lock_guard<std::mutex> lock(m_responseMutex);
+		if (!m_responseHandlers.empty())
+			LOG_DEBUG("Dropped " + std::to_string(m_responseHandlers.size()) + " request(s) still waiting for a response");
+		m_responseHandlers.clear();
 	}
 	m_running = false;
 	LOG_DEBUG(L"WebSocket worker thread ended");
@@ -553,7 +635,8 @@ void ObsWebSocket::HandleMessage(const json& msg, const std::string& password)
 		const json status = d.value("requestStatus", json::object());
 		const json data = d.value("responseData", json::object());
 
-		if (HandleAudioScanResponse(StringMember(d, "requestId"), status.value("result", false), data) ||
+		if (HandleResponseCallback(StringMember(d, "requestId"), status.value("result", false), status, data) ||
+			HandleAudioScanResponse(StringMember(d, "requestId"), status.value("result", false), data) ||
 			HandleSourceScanResponse(StringMember(d, "requestId"), status.value("result", false), data) ||
 			HandleMediaStatusResponse(StringMember(d, "requestId"), status.value("result", false), data))
 			break;
@@ -704,6 +787,7 @@ void ObsWebSocket::StartAudioScan(const std::string& sceneName, const char* reas
 	m_mediaAsked.clear();
 	m_mediaAnswers.clear();
 	m_inputCaps.clear();
+	m_scanInputs.clear();
 	LOG_INFO("Scanning the audio and media sources of scene \"" + sceneName + "\" (" + reason + ")");
 	SendAudioScanRequest("GetSceneItemList", json{ { "sceneName", sceneName } }, sceneName, false);
 	SendAudioScanRequest("GetSpecialInputs", nullptr, "", true);
@@ -789,6 +873,7 @@ bool ObsWebSocket::HandleAudioScanResponse(const std::string& requestId, bool su
 		m_audioScanDone = true;
 		PublishAudioSources();
 		FinishMediaScan();
+		FinishVideoScan();
 	}
 	return true;
 }
@@ -819,6 +904,7 @@ void ObsWebSocket::HandleAudioScanItems(const json& data)
 		}
 		else if (m_audioInputsSeen.insert(name).second)
 		{
+			m_scanInputs.emplace_back(name, StringMember(item, "inputKind"));
 			SendAudioScanRequest("GetInputMute", json{ { "inputName", name } }, name, false);
 			SendAudioScanRequest("GetMediaInputStatus", json{ { "inputName", name } }, name, false, StringMember(item, "inputKind"));
 		}
@@ -926,6 +1012,27 @@ void ObsWebSocket::PublishMediaSources()
 			 (names.empty() ? std::string() : ": " + names));
 	if (OnMediaSources)
 		OnMediaSources(Utf8ToWide(m_audioScene), sources);
+}
+
+// Picks the inputs with video from the inputs of the scan: those whose inputKindCaps say they have video or, with
+// obs-websocket versions without inputKindCaps, every input whose kind is not an audio capture.
+void ObsWebSocket::FinishVideoScan()
+{
+	std::vector<VideoSource> sources;
+	std::string names;
+	for (const auto& [name, kind] : m_scanInputs)
+	{
+		const auto caps = m_inputCaps.find(name);
+		const bool video = caps != m_inputCaps.end() ? (caps->second & VideoCap) != 0 : !IsAudioOnlyKind(kind);
+		if (!video)
+			continue;
+		sources.push_back(VideoSource{ Utf8ToWide(name), Utf8ToWide(kind) });
+		names += (names.empty() ? "\"" : ", \"") + name + "\" (" + (kind.empty() ? std::string("unknown kind") : kind) + ")";
+	}
+	LOG_INFO("Video sources of scene \"" + m_audioScene + "\": " + std::to_string(sources.size()) +
+			 (names.empty() ? std::string() : ": " + names));
+	if (OnVideoSources)
+		OnVideoSources(Utf8ToWide(m_audioScene), sources);
 }
 
 // Reads the sources of every scene in the last scene list: GetSceneItemList for each scene and GetGroupSceneItemList

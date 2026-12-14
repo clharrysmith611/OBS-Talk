@@ -87,6 +87,20 @@ public:
 	// sources) and whenever one of them starts or ends playing or is played, paused, stopped or restarted.
 	std::function<void(const std::wstring& sceneName, const std::vector<MediaSource>& sources)> OnMediaSources;
 
+	struct VideoSource
+	{
+		std::wstring name;  // the OBS input name
+		std::wstring kind;  // its inputKind, e.g. dshow_input (Video Capture Device), ffmpeg_source or image_source
+	};
+	// The inputs with video (cameras, media files, images, browser sources, captures, ...) in the current program scene,
+	// including its nested scenes and groups, in the order they were found. Sent after every scan of the scene (with the
+	// audio and media sources).
+	std::function<void(const std::wstring& sceneName, const std::vector<VideoSource>& sources)> OnVideoSources;
+
+	// The response to a request sent by SendRequestWithResponse: whether OBS reports success, its requestStatus code
+	// (e.g. 600 when the resource was not found) and comment, and its responseData (an empty object when none).
+	using ResponseHandler = std::function<void(bool succeeded, int code, const std::wstring& comment, const nlohmann::json& data)>;
+
 	ObsWebSocket() = default;
 	~ObsWebSocket();
 
@@ -100,6 +114,10 @@ public:
 	// Sends an obs-websocket request (op 6). Returns false if not connected. 'sentRequestId' receives the
 	// requestId of a sent request (matched by OnRequestCompleted).
 	bool SendRequest(const std::string& requestType, const nlohmann::json& requestData = nullptr, std::string* sentRequestId = nullptr);
+	// Sends a request whose response goes to 'handler' (on the worker thread) instead of OnRequestFailed and
+	// OnRequestCompleted. Returns false, without calling the handler, when the request was not sent. Handlers still
+	// waiting when the connection ends are dropped without being called.
+	bool SendRequestWithResponse(const std::string& requestType, const nlohmann::json& requestData, ResponseHandler handler);
 
 	bool ToggleRecord() { return SendRequest("ToggleRecord"); }
 	bool GetRecordStatus() { return SendRequest("GetRecordStatus"); }
@@ -131,6 +149,10 @@ private:
 	// Handles a response to a GetMediaInputStatus sent by RefreshMediaState; false when it is for another request.
 	bool HandleMediaStatusResponse(const std::string& requestId, bool succeeded, const nlohmann::json& data);
 	void PublishMediaSources();
+	// Picks the inputs with video from the inputs found by the scan and calls OnVideoSources.
+	void FinishVideoScan();
+	// Calls the SendRequestWithResponse handler of a response; false when the response is for another request.
+	bool HandleResponseCallback(const std::string& requestId, bool succeeded, const nlohmann::json& status, const nlohmann::json& data);
 
 	// Source scan of every scene in the last scene list (GetSceneItemList, then GetGroupSceneItemList for every group),
 	// for OnSceneSources. Runs on the worker thread only, like the audio scan.
@@ -188,6 +210,10 @@ private:
 	std::vector<std::string> m_mediaOrder;              // media inputs of the latest finished scan, in order
 	std::map<std::string, MediaInfo> m_media;           // media input -> its kind and current state
 	std::map<std::string, std::string> m_mediaStatusRequests;  // requestId -> media input whose state is being refreshed
+	std::vector<std::pair<std::string, std::string>> m_scanInputs;  // inputs found by the latest scan, in order, with their inputKind
+
+	std::mutex m_responseMutex;  // guards m_responseHandlers (SendRequestWithResponse may be called on any thread)
+	std::map<std::string, ResponseHandler> m_responseHandlers;  // requestId -> handler waiting for its response
 
 	std::thread m_thread;
 	std::mutex m_handleMutex;  // guards the handles below and serializes sends

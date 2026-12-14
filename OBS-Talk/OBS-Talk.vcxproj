@@ -159,6 +159,7 @@
     <ClInclude Include="Toast.h" />
     <ClInclude Include="Updater.h" />
     <ClInclude Include="Version.h" />
+    <ClInclude Include="VideoSettings.h" />
     <ClInclude Include="WakeWord.h" />
   </ItemGroup>
   <ItemGroup>
@@ -200,6 +201,7 @@
     <ClCompile Include="StatusWindow.cpp" />
     <ClCompile Include="Toast.cpp" />
     <ClCompile Include="Updater.cpp" />
+    <ClCompile Include="VideoSettings.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="OBS-Talk.rc" />
