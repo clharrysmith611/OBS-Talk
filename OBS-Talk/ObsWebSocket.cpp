@@ -432,6 +432,34 @@ void ObsWebSocket::HandleMessage(const json& msg, const std::string& password)
 				StartAudioScan(m_audioScene, "a source was added or removed");
 			else
 				LOG_DEBUG("OBS event " + eventType + " in scene \"" + scene + "\"");
+			StartSourceScan("a source was added to or removed from a scene");
+		}
+		else if (eventType == "SceneItemListReindexed")
+		{
+			LOG_DEBUG("OBS event " + eventType + " in scene \"" + StringMember(d.value("eventData", json::object()), "sceneName") + "\"");
+			StartSourceScan("the sources of a scene were reordered");
+		}
+		else if (eventType == "SceneItemEnableStateChanged")
+		{
+			const json data = d.value("eventData", json::object());
+			const std::string scene = StringMember(data, "sceneName");
+			const long long itemId = data.contains("sceneItemId") && data["sceneItemId"].is_number_integer()
+				? data["sceneItemId"].get<long long>() : -1;
+			const bool enabled = data.contains("sceneItemEnabled") && data["sceneItemEnabled"].is_boolean() &&
+				data["sceneItemEnabled"].get<bool>();
+			std::string source;
+			const auto items = m_sourceItems.find(scene);
+			if (items != m_sourceItems.end())
+				for (SourceScanItem& item : items->second)
+					if (item.itemId == itemId)
+					{
+						item.enabled = enabled;
+						source = item.name;
+					}
+			LOG_INFO("Scene item " + std::to_string(itemId) + (source.empty() ? std::string() : " (\"" + source + "\")") +
+					 " in \"" + scene + "\" " + (enabled ? "enabled" : "disabled"));
+			if (OnSceneItemEnabled && itemId >= 0)
+				OnSceneItemEnabled(Utf8ToWide(scene), itemId, enabled);
 		}
 		else if (eventType == "InputCreated" || eventType == "InputRemoved" || eventType == "InputNameChanged")
 		{
@@ -442,6 +470,8 @@ void ObsWebSocket::HandleMessage(const json& msg, const std::string& password)
 				StartAudioScan(m_audioScene, "an input was created, removed or renamed");
 			else
 				LOG_DEBUG("OBS event " + eventType + " for input \"" + input + "\"");
+			if (eventType != "InputCreated")
+				StartSourceScan("an input was removed or renamed");
 		}
 		else if (eventType == "InputVolumeChanged")
 		{
@@ -466,7 +496,8 @@ void ObsWebSocket::HandleMessage(const json& msg, const std::string& password)
 		const json status = d.value("requestStatus", json::object());
 		const json data = d.value("responseData", json::object());
 
-		if (HandleAudioScanResponse(StringMember(d, "requestId"), status.value("result", false), data))
+		if (HandleAudioScanResponse(StringMember(d, "requestId"), status.value("result", false), data) ||
+			HandleSourceScanResponse(StringMember(d, "requestId"), status.value("result", false), data))
 			break;
 
 		if (!status.value("result", false))
@@ -520,9 +551,11 @@ void ObsWebSocket::HandleMessage(const json& msg, const std::string& password)
 			std::vector<SceneInfo> list;
 			list.reserve(indexed.size());
 			std::wstring names;
+			m_sourceScenes.clear();
 			for (auto& entry : indexed)
 			{
 				names += (names.empty() ? L"\"" : L", \"") + entry.second.name + L"\"";
+				m_sourceScenes.push_back(WideToUtf8(entry.second.name));
 				list.push_back(std::move(entry.second));
 			}
 			const json current = data.value("currentProgramSceneName", json());
@@ -534,6 +567,7 @@ void ObsWebSocket::HandleMessage(const json& msg, const std::string& password)
 				OnCurrentSceneChanged(Utf8ToWide(current.get<std::string>()));
 			if (current.is_string())
 				StartAudioScan(current.get<std::string>(), "the scene list was read");
+			StartSourceScan("the scene list was read");
 		}
 		else
 			LOG_DEBUG("Request " + requestType + " (id " + d.value("requestId", std::string("?")) + ") succeeded");
@@ -719,4 +753,120 @@ void ObsWebSocket::PublishAudioSources()
 			 (names.empty() ? std::string() : ": " + names));
 	if (OnAudioSources)
 		OnAudioSources(Utf8ToWide(m_audioScene), sources);
+}
+
+// Reads the sources of every scene in the last scene list: GetSceneItemList for each scene and GetGroupSceneItemList
+// for each group found in them. OnSceneSources is called when every response has arrived.
+void ObsWebSocket::StartSourceScan(const char* reason)
+{
+	++m_sourceScan;
+	m_sourcePending = 0;
+	m_sourceItems.clear();
+	if (m_sourceScenes.empty())
+	{
+		LOG_DEBUG(std::string("No scenes to scan for sources (") + reason + ")");
+		PublishSceneSources();
+		return;
+	}
+	LOG_INFO("Scanning the sources of " + std::to_string(m_sourceScenes.size()) + " scene(s) (" + reason + ")");
+	for (const std::string& scene : m_sourceScenes)
+		SendSourceScanRequest("GetSceneItemList", scene);
+	if (m_sourcePending == 0)
+		LOG_WARN("Could not scan the sources of the scenes: no request was sent");
+}
+
+void ObsWebSocket::SendSourceScanRequest(const std::string& requestType, const std::string& sceneName)
+{
+	std::string requestId;
+	if (!SendRequest(requestType, json{ { "sceneName", sceneName } }, &requestId))
+		return;
+	m_sourceRequests[requestId] = SourceScanRequest{ sceneName, m_sourceScan };
+	m_sourceItems.emplace(sceneName, std::vector<SourceScanItem>{});
+	++m_sourcePending;
+}
+
+bool ObsWebSocket::HandleSourceScanResponse(const std::string& requestId, bool succeeded, const json& data)
+{
+	const auto it = m_sourceRequests.find(requestId);
+	if (it == m_sourceRequests.end())
+		return false;
+	const SourceScanRequest request = it->second;
+	m_sourceRequests.erase(it);
+	if (request.scan != m_sourceScan)
+	{
+		LOG_DEBUG("Dropped the sources of \"" + request.sceneName + "\" from an older source scan");
+		return true;
+	}
+
+	if (!succeeded)
+		LOG_WARN("Could not read the sources of \"" + request.sceneName + "\" while scanning the sources of the scenes");
+	else
+	{
+		// sceneItemIndex 0 is the bottom source in OBS's Sources list; sort so the top source comes first.
+		std::vector<std::pair<long long, SourceScanItem>> indexed;
+		const json items = data.value("sceneItems", json::array());
+		if (items.is_array())
+			for (const json& item : items)
+			{
+				SourceScanItem source;
+				source.name = StringMember(item, "sourceName");
+				source.uuid = StringMember(item, "sourceUuid");
+				source.isGroup = item.contains("isGroup") && item["isGroup"].is_boolean() && item["isGroup"].get<bool>();
+				source.itemId = item.contains("sceneItemId") && item["sceneItemId"].is_number_integer()
+					? item["sceneItemId"].get<long long>() : -1;
+				source.enabled = !item.contains("sceneItemEnabled") || !item["sceneItemEnabled"].is_boolean() ||
+					item["sceneItemEnabled"].get<bool>();
+				if (source.name.empty() || (!source.isGroup && StringMember(item, "sourceType") == "OBS_SOURCE_TYPE_SCENE"))
+					continue;
+				const long long index = item.contains("sceneItemIndex") && item["sceneItemIndex"].is_number_integer()
+					? item["sceneItemIndex"].get<long long>() : -1;
+				indexed.emplace_back(index, std::move(source));
+			}
+		std::stable_sort(indexed.begin(), indexed.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+		std::vector<SourceScanItem>& list = m_sourceItems[request.sceneName];
+		list.clear();
+		for (auto& entry : indexed)
+		{
+			if (entry.second.isGroup && !m_sourceItems.count(entry.second.name))
+				SendSourceScanRequest("GetGroupSceneItemList", entry.second.name);
+			list.push_back(std::move(entry.second));
+		}
+	}
+
+	if (--m_sourcePending <= 0)
+	{
+		m_sourcePending = 0;
+		PublishSceneSources();
+	}
+	return true;
+}
+
+void ObsWebSocket::PublishSceneSources()
+{
+	std::map<std::wstring, std::vector<SceneSource>> sources;
+	size_t count = 0;
+	for (const std::string& scene : m_sourceScenes)
+	{
+		std::vector<SceneSource>& list = sources[Utf8ToWide(scene)];
+		std::string names;
+		for (const SourceScanItem& item : m_sourceItems[scene])
+		{
+			list.push_back(SceneSource{ Utf8ToWide(item.name), Utf8ToWide(item.uuid), item.isGroup, 0, Utf8ToWide(scene),
+										item.itemId, item.enabled });
+			names += (names.empty() ? "\"" : ", \"") + item.name + "\"" + (item.enabled ? "" : " (disabled)");
+			if (!item.isGroup)
+				continue;
+			for (const SourceScanItem& child : m_sourceItems[item.name])
+			{
+				list.push_back(SceneSource{ Utf8ToWide(child.name), Utf8ToWide(child.uuid), child.isGroup, 1, Utf8ToWide(item.name),
+											child.itemId, child.enabled });
+				names += ", \"" + child.name + "\" (in group" + (child.enabled ? ")" : ", disabled)");
+			}
+		}
+		count += list.size();
+		LOG_DEBUG("Sources of scene \"" + scene + "\": " + std::to_string(list.size()) + (names.empty() ? std::string() : ": " + names));
+	}
+	LOG_INFO("Source scan done: " + std::to_string(count) + " source(s) in " + std::to_string(m_sourceScenes.size()) + " scene(s)");
+	if (OnSceneSources)
+		OnSceneSources(sources);
 }

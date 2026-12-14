@@ -39,6 +39,7 @@ namespace
 	HWND                g_wnd = nullptr;
 	HFONT               g_font = nullptr;
 	bool                g_loaded = false;
+	bool                g_saved = false;   // Settings.json has a saved microphone (IsInputDeviceSaved)
 	Device              g_selected;        // empty id = Windows default recording device
 	std::vector<Device> g_comboDevices;    // combo items after the "Default" entry
 	std::function<void(const std::wstring&)> g_onChanged;   // SetOnInputDeviceChanged
@@ -127,14 +128,18 @@ namespace
 		}
 		const nlohmann::json& a = *it;
 		if (a.contains("inputDeviceId") && a["inputDeviceId"].is_string())
+		{
+			g_saved = true;
 			g_selected.id = FromUtf8(a["inputDeviceId"].get<std::string>());
+		}
 		if (a.contains("inputDeviceName") && a["inputDeviceName"].is_string())
 			g_selected.name = FromUtf8(a["inputDeviceName"].get<std::string>());
 		if (a.contains("noiseReduction") && a["noiseReduction"].is_string())
 			g_noiseMethod = NoiseReduction::MethodFromKey(a["noiseReduction"].get<std::string>());
 		if (a.contains("noiseStrength") && a["noiseStrength"].is_string())
 			g_noiseStrength = NoiseReduction::StrengthFromKey(a["noiseStrength"].get<std::string>());
-		LOG_INFO(g_selected.id.empty() ? std::wstring(L"Saved microphone: Windows default recording device")
+		LOG_INFO(!g_saved ? std::wstring(L"No saved microphone; using the Windows default recording device")
+			   : g_selected.id.empty() ? std::wstring(L"Saved microphone: Windows default recording device")
 									   : L"Saved microphone: " + g_selected.name + L" (" + g_selected.id + L")");
 		LOG_INFO(L"Saved noise reduction: " + NoiseReduction::Describe(g_noiseMethod, g_noiseStrength));
 	}
@@ -286,6 +291,7 @@ namespace
 				 L"; previous: " + NoiseReduction::Describe(previousMethod, previousStrength));
 		if (SaveSettings())
 		{
+			g_saved = true;
 			if (g_onChanged && g_selected.id != previous.id)
 				g_onChanged(g_selected.id);
 			if (g_onNoiseChanged && (g_noiseMethod != previousMethod || g_noiseStrength != previousStrength))
@@ -660,6 +666,12 @@ std::wstring InputDeviceId()
 {
 	EnsureLoaded();
 	return g_selected.id;
+}
+
+bool IsInputDeviceSaved()
+{
+	EnsureLoaded();
+	return g_saved;
 }
 
 std::wstring InputDeviceName()

@@ -48,6 +48,23 @@ public:
 	// The program scene OBS is showing: from GetSceneList and the CurrentProgramSceneChanged event.
 	std::function<void(const std::wstring& sceneName)> OnCurrentSceneChanged;
 
+	struct SceneSource
+	{
+		std::wstring name;    // the OBS source name
+		std::wstring uuid;    // empty with obs-websocket versions that do not report source UUIDs
+		bool isGroup = false;
+		int depth = 0;        // 0 for a source in the scene, 1 for a source inside a group in the scene
+		std::wstring parent;  // the scene or group the source is in: the sceneName of its scene item requests
+		long long itemId = -1;  // its sceneItemId in that scene or group
+		bool enabled = true;  // shown in OBS (the eye in the Sources list)
+	};
+	// The sources in every scene, by scene name, each in the order OBS shows them (top first), a group followed by its
+	// sources. Scenes placed inside a scene are not listed (they are named as scenes). Sent after every scene list and
+	// whenever a source is added to or removed from a scene, reordered or renamed.
+	std::function<void(const std::map<std::wstring, std::vector<SceneSource>>& sources)> OnSceneSources;
+	// A source in a scene or group was enabled (shown) or disabled (hidden): the SceneItemEnableStateChanged event.
+	std::function<void(const std::wstring& sceneName, long long itemId, bool enabled)> OnSceneItemEnabled;
+
 	struct AudioSource
 	{
 		std::wstring name;    // the OBS input name
@@ -95,6 +112,33 @@ private:
 	bool HandleAudioScanResponse(const std::string& requestId, bool succeeded, const nlohmann::json& data);
 	void HandleAudioScanItems(const nlohmann::json& data);
 	void PublishAudioSources();
+
+	// Source scan of every scene in the last scene list (GetSceneItemList, then GetGroupSceneItemList for every group),
+	// for OnSceneSources. Runs on the worker thread only, like the audio scan.
+	void StartSourceScan(const char* reason);
+	void SendSourceScanRequest(const std::string& requestType, const std::string& sceneName);
+	// Handles a response to a request sent by the scan; false when the response is for another request.
+	bool HandleSourceScanResponse(const std::string& requestId, bool succeeded, const nlohmann::json& data);
+	void PublishSceneSources();
+
+	struct SourceScanItem
+	{
+		std::string name;
+		std::string uuid;
+		bool isGroup = false;
+		long long itemId = -1;
+		bool enabled = true;
+	};
+	struct SourceScanRequest
+	{
+		std::string sceneName;  // scene or group name
+		uint64_t scan = 0;
+	};
+	std::map<std::string, SourceScanRequest> m_sourceRequests;  // requestId -> scan request waiting for its response
+	uint64_t m_sourceScan = 0;                // number of the latest scan; responses to older scans are dropped
+	int m_sourcePending = 0;                  // requests of the latest scan still waiting for a response
+	std::vector<std::string> m_sourceScenes;  // the scenes of the last scene list, top first
+	std::map<std::string, std::vector<SourceScanItem>> m_sourceItems;  // scene or group -> its sources, top first
 
 	struct AudioScanRequest
 	{

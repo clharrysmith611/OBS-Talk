@@ -14,8 +14,8 @@ the Help window** (Help > OBS-Talk Help, F1) in the same change: the topics in `
 ## How a speech command flows
 
 1. `SpeechRecognizer` (SAPI, background thread) recognizes a phrase and calls `OnRecognized`. It listens with one
-   grammar holding two rules: the wake word followed by any `speech-command`, `scene-switch-phrase` or
-   `audio-mute-phrase` phrase in
+   grammar holding two rules: the wake word followed by any `speech-command`, `scene-switch-phrase`,
+   `audio-mute-phrase` or `source-enable-phrase` phrase in
    working memory (phrases
    sent by `ClipsEngine::SetCommandPhrasesHandler` whenever they change) and free speech (dictation words). So
    "OBS start recording" is heard exactly rather than as a near miss like "star reporting", and other speech still
@@ -52,15 +52,20 @@ new mishearing there (normalized: lowercase, single spaces). `speech-command` ph
 | `(obs-recording on)` / `(obs-recording off)` | OBS recording state; no fact while disconnected. Kept by `ClipsEngine::SetStateFact`. |
 | `(obs-streaming on)` / `(obs-streaming off)` | OBS streaming state; no fact while disconnected. Kept by `ClipsEngine::SetStateFact`. |
 | `(obs-current-scene "Scene")` | The program scene OBS is showing; no fact while disconnected. Kept by `ClipsEngine::SetStateFact`. |
-| `(obs-scene "Scene" "spoken name")` | One fact per spoken name of each scene in OBS (Scenes > Name Scenes; a scene without spoken names uses its OBS name), normalized like `speech-heard`; a name with numbers is also given in words (`"scene 2"` and `"scene two"`). Kept by `ClipsEngine::SetStateFacts` from `SceneNames` (`PublishSceneFacts`) after every scan of OBS and every save. |
+| `(obs-scene "Scene" "spoken name")` | One fact per spoken name of each scene in OBS (Scenes > Spoken Names; a scene without spoken names uses its OBS name), normalized like `speech-heard`; a name with numbers is also given in words (`"scene 2"` and `"scene two"`). Kept by `ClipsEngine::SetStateFacts` from `SceneNames` (`PublishSceneFacts`) after every scan of OBS and every save. |
 | `(scene-switch-prefix "switch to")` | Words said before a spoken scene name to switch to it (deffacts `scene-switch-prefixes`). |
 | `(scene-switch-phrase (phrase "switch to game") (scene "Game"))` | Made by `make-scene-switch-phrases` (logical support) for every prefix and `obs-scene` name; the recognizer listens for these phrases too. |
 | `(switch-scene "Scene")` | Switches OBS to that scene (`SetCurrentProgramScene`); asserted by `speech-to-scene-switch` or by any rule / the console. |
-| `(obs-audio-source "Input" "spoken name")` | One fact per spoken name of each audio source (an input that answers `GetInputMute`) in the current program scene, including nested scenes and groups, plus the global audio devices (`GetSpecialInputs`). Normalized like `speech-heard`, with a number-words variant; "Mic/Aux" also gets "mic" / "microphone" and "Desktop Audio" "desktop" / "desktop sound" when free. Kept by `ClipsEngine::SetStateFacts` from `PublishAudioSources()` in `OBS-Talk.cpp`; none while disconnected. |
+| `(obs-audio-source "Input" "spoken name")` | One fact per spoken name of each audio source (an input that answers `GetInputMute`) in the current program scene, including nested scenes and groups, plus the global audio devices (`GetSpecialInputs`). The names are the source's spoken names from Scenes > Spoken Names (`SceneNames::SourceSpokenNames()`; its OBS name when it has none, and always for the global audio devices, which are in no scene), normalized like `speech-heard`, with a number-words variant; "Mic/Aux" also gets "mic" / "microphone" and "Desktop Audio" "desktop" / "desktop sound" when free and the source has no spoken names of its own. Kept by `ClipsEngine::SetStateFacts` from `PublishAudioSources()` in `OBS-Talk.cpp` (called again when spoken source names are saved or the source scan changes); none while disconnected. |
 | `(obs-audio-mute "Input" on)` / `(obs-audio-mute "Input" off)` | Mute state of each of those audio sources, updated from `InputMuteStateChanged`; none while disconnected. |
 | `(audio-mute-wording mute "turn off the" "audio")` | Words said before and after a spoken audio source name to `mute` or `unmute` it (deffacts `audio-mute-wordings`). |
 | `(audio-mute-phrase (phrase "mute mic") (source "Mic/Aux") (action mute))` | Made by `make-audio-mute-phrases` (logical support) for every wording and `obs-audio-source` name; the recognizer listens for these phrases too. |
 | `(mute-audio "Input")` / `(unmute-audio "Input")` | Mutes / unmutes that input (`SetInputMute`); asserted by `speech-to-audio-mute` / `speech-to-audio-unmute` or by any rule / the console. |
+| `(obs-scene-item "Scene or group" 3 "Source" on\|off)` | One fact per scene item of the current program scene: its top-level sources and groups and the sources inside those groups (nested scenes excluded), with the scene or group it is in (the `sceneName` for scene item requests), its `sceneItemId` and whether it is enabled. Kept by `ClipsEngine::SetStateFacts` from `PublishSceneItems()` in `OBS-Talk.cpp` (from the source scan, the current scene and `SceneItemEnableStateChanged`); none while disconnected. |
+| `(obs-scene-source "Source" "spoken name")` | One fact per spoken name (`SceneNames::SourceSpokenNames()`, normalized, with a number-words variant) of each distinct source in those `obs-scene-item` facts; a name used twice belongs to the first source. Also from `PublishSceneItems()`; none while disconnected. |
+| `(source-enable-wording disable "hide the" "")` | Words said before and after a spoken source name to `enable` or `disable` it (deffacts `source-enable-wordings`). |
+| `(source-enable-phrase (phrase "hide camera") (source "Camera") (action disable))` | Made by `make-source-enable-phrases` (logical support) for every wording and `obs-scene-source` name; the recognizer listens for these phrases too. |
+| `(enable-source "Source")` / `(disable-source "Source")` | Enables / disables every item of that source in the current scene (`SetSceneItemEnabled` per `obs-scene-item`); asserted by `speech-to-source-enable` / `speech-to-source-disable` or by any rule / the console. |
 | `(obs-request "Type")` | Sends an obs-websocket v5 request; returns TRUE when sent, FALSE when not connected. |
 | `(obs-request "Type" "{json}")` | Same, with `requestData` as a JSON object string, e.g. `"{\"sceneName\":\"Game\"}"`. |
 | `(app-action "show-main-window")` | Runs an OBS-Talk action (not an OBS request). `show-main-window` restores the main window, brings it to the front and focuses it. Returns TRUE when accepted, FALSE for an unknown action. |
@@ -77,7 +82,7 @@ https://github.com/obsproject/obs-websocket/blob/master/docs/generated/protocol.
 | Instructions comment at the top of a new rules file | `DefaultRulesText()` in `OBS-Talk\ClipsEngine.cpp` |
 | Default-rules fingerprint (auto-merge for existing users) | `Fingerprint(DefaultRuleConstructs())` in `OBS-Talk\ClipsEngine.cpp`; stored as `defaultRulesHash` in `%APPDATA%\OBS-Talk\ClipsRules.json` |
 | `obs-request` CLIPS function, `ot_replace_fact`, `ot_fact_slot_strings` | `OBS-Talk\clips\obstalk_bridge.c` / `.h` |
-| Command phrases for the recognizer's grammar | `NotifyCommandPhrases()` in `OBS-Talk\ClipsEngine.cpp` (`speech-command`, `scene-switch-phrase` and `audio-mute-phrase` phrases) -> `SpeechRecognizer::LoadCommandGrammar` |
+| Command phrases for the recognizer's grammar | `NotifyCommandPhrases()` in `OBS-Talk\ClipsEngine.cpp` (`speech-command`, `scene-switch-phrase`, `audio-mute-phrase` and `source-enable-phrase` phrases) -> `SpeechRecognizer::LoadCommandGrammar` |
 | Wake word and its accepted variants | `WakeWord::Variants()` / `WakeWord::Strip()` in `OBS-Talk\WakeWord.h` |
 | `obs-request` handler (JSON parse, send) | `WM_CREATE` and `SendObsRequest()` in `OBS-Talk\OBS-Talk.cpp` |
 | `app-action` CLIPS function (OBS-Talk actions, e.g. `show-main-window`) | `OtAppAction` / `ot_set_action_handler` in `OBS-Talk\clips\obstalk_bridge.c` -> `ClipsEngine::SetAppActionHandler` -> the handler in `WM_CREATE` in `OBS-Talk\OBS-Talk.cpp`, which posts `WM_APP_SHOW_MAIN_WINDOW` so `BringMainWindowToFront()` runs outside the CLIPS run. Add a new action name there (and post a message for any UI work) |
@@ -87,7 +92,8 @@ https://github.com/obsproject/obs-websocket/blob/master/docs/generated/protocol.
 | Audio sources of the current scene and their mute state | The audio scan at the end of `OBS-Talk\ObsWebSocket.cpp` (`StartAudioScan`: `GetSceneItemList` / `GetGroupSceneItemList` recursively plus `GetSpecialInputs`, then `GetInputMute` per input; the scan's own requests never reach `OnRequestCompleted` / `OnRequestFailed`). It reruns on a program scene change, scene item / input create, remove and rename; `InputMuteStateChanged` updates the mute state. `OnAudioSources` -> `WM_APP_OBS_AUDIO_SOURCES` -> `PublishAudioSources()` in `OBS-Talk\OBS-Talk.cpp` (spoken names, aliases, `obs-audio-source` / `obs-audio-mute` facts, Status rows) |
 | Status window (View > Show Status): rows, activity, CLIPS facts | `OBS-Talk\StatusWindow.h` / `.cpp` (`kDefaultRows`, `RefreshPolled()`) |
 | Toast after a successful command (View > Toast Successful Commands, `"toast"` in `Settings.json`) | `OBS-Talk\Toast.h` / `.cpp` (`Toast::CommandText()` maps a request type to the short text, e.g. `StartRecord` -> "Recording Started"); `g_pendingToasts` and `WM_APP_OBS_REQUEST_DONE` in `OBS-Talk\OBS-Talk.cpp` show it when OBS reports the `obs-request` succeeded |
-| Spoken scene names (Scenes > Name Scenes window, `"scenes"` in `Settings.json`), scene list from OBS | `OBS-Talk\SceneNames.h` / `.cpp`: `SceneForSpokenName()`, `SpokenNames()`, `Scenes()`, `PublishSceneFacts()` (the `obs-scene` facts); `GetSceneList` parsed in `ObsWebSocket::HandleMessage` (`OnSceneList` -> `WM_APP_OBS_SCENES`, `OnCurrentSceneChanged` -> `WM_APP_OBS_CURRENT_SCENE`) |
+| Spoken scene and source names (Scenes > Spoken Names window, a tree of scenes with expandable sources; `"scenes"` and `"sources"` in `Settings.json`), scene list and scene sources from OBS | `OBS-Talk\SceneNames.h` / `.cpp`: `SceneForSpokenName()`, `SpokenNames()`, `SourceSpokenNames()`, `Scenes()`, `PublishSceneFacts()` (the `obs-scene` facts), `SetOnSourceNamesChanged()` (republishes the audio source names); `GetSceneList` parsed in `ObsWebSocket::HandleMessage` (`OnSceneList` -> `WM_APP_OBS_SCENES`, `OnCurrentSceneChanged` -> `WM_APP_OBS_CURRENT_SCENE`); the source scan at the end of `OBS-Talk\ObsWebSocket.cpp` (`StartSourceScan`: `GetSceneItemList` per scene and `GetGroupSceneItemList` per group, after every scene list and on scene item create / remove / reindex and input remove / rename; `OnSceneSources` -> `WM_APP_OBS_SCENE_SOURCES` -> `SceneNames::OnSceneSources()`) |
+| Enabled state of the current scene's sources (enable / disable source commands) | The source scan records each `SceneSource`'s `parent` (scene or group), `itemId` and `enabled` (`sceneItemId` / `sceneItemEnabled` from `GetSceneItemList` / `GetGroupSceneItemList`); `SceneItemEnableStateChanged` -> `OnSceneItemEnabled` -> `WM_APP_OBS_SCENE_ITEM_ENABLED` updates it. `OBS-Talk.cpp` keeps `g_sceneSources` / `g_currentScene` and `PublishSceneItems()` makes the `obs-scene-item` / `obs-scene-source` facts and the `Sources` Status rows (again on a scene change, a new scan and saved spoken source names) |
 | The user's live rules file | `%APPDATA%\OBS-Talk\OBS-Talk Rules.clp` |
 | User help (Help > OBS-Talk Help, F1): topics, F1 topic per window | `kTopics` and `TopicForWindow()` in `OBS-Talk\HelpWindow.cpp`; instructions in `OBS-Talk\HelpWindow.h` |
 
@@ -160,12 +166,16 @@ Usually only `DefaultRuleConstructs()` changes; no C++ logic is needed.
   heap-allocated payload, like the existing `WM_APP_*` messages.
 - **Status**: show the new state, setting or result in the Status window (next section), e.g. a new OBS state
   gets an `OBS` row updated where the state fact is set.
-- **Commands that name a scene**: the user gives each OBS scene one or more spoken names in Scenes > Name Scenes
+- **Commands that name a scene**: the user gives each OBS scene one or more spoken names in Scenes > Spoken Names
   (a scene without any uses its OBS name). The rules already get them as `(obs-scene "Scene" "spoken name")` facts,
   so a scene command is usually CLIPS only: follow `make-scene-switch-phrases` (a template with a `phrase` slot made
   with `logical` support from `obs-scene` facts) and `speech-to-scene-switch`. A new phrase template must also be
   added to `NotifyCommandPhrases()` so the recognizer listens for it. In C++, resolve what was said with
   `SceneNames::SceneForSpokenName(text)`, which returns the OBS scene name (case and extra spaces ignored) or `""`.
+- **Commands that name a source**: sources listed under their scene in Scenes > Spoken Names have their own spoken
+  names (shared by every scene the source is in). The audio commands get them through `obs-audio-source` facts and the enable / disable
+  source commands through `obs-scene-source` facts (with `obs-scene-item` for the scene item ids); in
+  C++ use `SceneNames::SourceSpokenNames(sourceName)` (the OBS name when none are set).
 - **Help**: document new facts and CLIPS functions in the "Facts and Functions Reference" help topic, new
   windows, menu items and settings in their own topics (see the next sections).
 
@@ -176,9 +186,11 @@ detailed status of OBS-Talk and OBS. The menu item is a check box; closing the w
 (`StatusWindow::SetOnClosed` -> `SetShowStatusCheck` in `OBS-Talk.cpp`). It shows:
 
 - **Status** rows grouped by area: `OBS` (connection, status text, recording, streaming, last request, stop confirmation, last error),
-  `Speech` (recognizer, microphone, command phrases, last heard, last command), `Scenes` (OBS scenes found, current
+  `Speech` (recognizer, microphone, command phrases, last heard, last command), `Scenes` (OBS scenes found, OBS sources
+  found in them, current
   scene, spoken names, spoken names available to switch by name), `Audio` (audio sources of the current scene with
-  their mute state, spoken source names available to mute by name), `CLIPS` (engine, rules file, load error, last input,
+  their mute state, spoken source names available to mute by name), `Sources` (sources of the current scene and its
+    groups with "(disabled)" after the disabled ones, spoken source names available to enable / disable by name), `CLIPS` (engine, rules file, load error, last input,
   last output, last run), `Toast` (command toasts on/off, last toast).
 - **Activity**: a time-stamped list (newest 500) of text heard, CLIPS input (`CLIPS in`: asserts, state facts,
   console commands), CLIPS output (`CLIPS out`: `obs-request` calls; `CLIPS`: printout `Output:` lines, errors and
@@ -279,7 +291,9 @@ Say the wake word first, e.g. "OBS start recording".
 | `switch-scene` | any `scene-switch-prefix` followed by a spoken scene name: switch to, switch to the, switch to scene, switch scene to, change to, change to the, change scene to, go to, go to the, go to scene, cut to, cut to the, show, show scene; e.g. "switch to game" | `SetCurrentProgramScene` with `{"sceneName": ...}` (says "OBS is already showing scene ..." when it is the current scene) |
 | `mute-audio` | an `audio-mute-wording mute` around a spoken audio source name: mute NAME, mute the NAME, mute (the) NAME audio, silence (the) NAME, turn off (the) NAME, turn off (the) NAME audio, turn (the) NAME off; e.g. "mute mic" | `SetInputMute` with `{"inputName": ..., "inputMuted": true}` (says "... is already muted"; "No audio source in the current scene matches ..." for an unknown name after mute / silence) |
 | `unmute-audio` | an `audio-mute-wording unmute`: unmute (the) NAME, unmute (the) NAME audio, un mute (the) NAME, un mute (the) NAME audio, turn on (the) NAME, turn on (the) NAME audio, turn (the) NAME on; e.g. "unmute mic" | `SetInputMute` with `"inputMuted": false` (says "... is not muted"; the same not-found message after unmute / un mute) |
+| `enable-source` | a `source-enable-wording enable` around a spoken source name of the current scene: enable (the) NAME, enable (the) NAME source, unhide (the) NAME, un hide (the) NAME, make (the) NAME visible; e.g. "enable camera" | `SetSceneItemEnabled` with `{"sceneName": ..., "sceneItemId": ..., "sceneItemEnabled": true}` for each disabled item of the source (says "... is already enabled"; "No source in the current scene matches ..." for an unknown name after enable / unhide) |
+| `disable-source` | a `source-enable-wording disable`: disable (the) NAME, disable (the) NAME source, hide (the) NAME, make (the) NAME invisible; e.g. "hide camera" | `SetSceneItemEnabled` with `"sceneItemEnabled": false` for each enabled item (says "... is already disabled"; the same not-found message after disable / hide) |
 | `talk` | talk, talk to me, foreground, to the foreground, bring to foreground, bring to the foreground, bring to front, bring to the front, bring forward, come to the front, come forward, on top, bring to top, bring to the top, show yourself, show window, show the window, show main window, show the main window, open window, open the window, restore window, restore the window, pop up, wake up | none: `(app-action "show-main-window")` restores the OBS-Talk main window, brings it to the front and focuses it (flashes the taskbar button when Windows refuses) |
 
-Keep this table and the Recording, Streaming, Scene, Audio and Window Commands topics in the Help window (`kTopics` in
+Keep this table and the Recording, Streaming, Scene, Audio, Source and Window Commands topics in the Help window (`kTopics` in
 `OBS-Talk\HelpWindow.cpp`) up to date when you add or change commands.

@@ -1,6 +1,7 @@
-// SceneNames.cpp : The Scenes > Name Scenes window and the "scenes" section of Settings.json.
-// The window lists the scenes reported by OBS (GetSceneList) in a scrolling panel: the OBS scene name on the
-// left and an edit box on the right for the spoken names, separated by commas.
+// SceneNames.cpp : The Scenes > Spoken Names window and the "scenes" and "sources" sections of Settings.json.
+// The window lists the scenes reported by OBS (GetSceneList) as a tree in a scrolling panel: an expand button, the
+// OBS scene name and an edit box for its spoken names (separated by commas). Expanding a scene shows its sources
+// (ObsWebSocket::OnSceneSources), indented, each with its own edit box.
 // LOGGING: log scans, user actions, saved names, settings I/O and failures (see the rules in Logger.h).
 
 #include "framework.h"
@@ -10,69 +11,97 @@
 #include "Logger.h"
 #include "StatusWindow.h"
 
+#include <uxtheme.h>
+#include <vssym32.h>
+
 #include <algorithm>
 #include <cwctype>
 #include <fstream>
 #include <map>
+#include <set>
 
 #include "third_party/nlohmann/json.hpp"
+
+#pragma comment(lib, "uxtheme.lib")
 
 namespace SceneNames
 {
 namespace
 {
+	enum class Kind { Scene, Source };
+
 	struct Entry
 	{
-		std::wstring sceneName;
-		std::wstring sceneUuid;
-		std::vector<std::wstring> spokenNames;  // never empty; a scene without spoken names has no entry
+		std::wstring name;  // OBS scene or source name
+		std::wstring uuid;
+		std::vector<std::wstring> spokenNames;  // never empty; a scene or source without spoken names has no entry
 	};
 
+	// One line of the tree: a scene, or a source shown below its scene while the scene is expanded.
 	struct Row
 	{
-		Scene        scene;
+		Kind         kind = Kind::Scene;
+		std::wstring name;           // OBS scene or source name
+		std::wstring uuid;
+		int          depth = 0;      // 0 for a scene, 1 for a source in it, 2 for a source inside a group in it
+		bool         isGroup = false;
+		size_t       sceneRow = 0;   // the row of the scene this row belongs to (its own index for a scene)
+		HWND         expander = nullptr;  // scene rows with sources: the expand / collapse button
 		HWND         label = nullptr;
 		HWND         edit = nullptr;
-		std::wstring initialText;  // the text the edit box had when filled; used to detect unsaved changes
+		int          top = -1;       // y of the row in the panel's content; -1 while hidden in a collapsed scene
+		std::wstring initialText;    // the text the edit box had when filled; used to detect unsaved changes
 	};
 
 	constexpr wchar_t kClassName[] = L"ObsTalkSceneNames";
 	constexpr wchar_t kPanelClassName[] = L"ObsTalkSceneNamesPanel";
-	constexpr wchar_t kTitle[] = L"Name Scenes";
+	constexpr wchar_t kTitle[] = L"Spoken Names";
 	constexpr int     kFirstEditId = 2000;
 	constexpr int     kMargin = 15;
 	constexpr int     kRowHeight = 32;
 	constexpr int     kRowPad = 6;
-	constexpr int     kLabelWidth = 210;
+	constexpr int     kLabelWidth = 240;
+	constexpr int     kExpanderSize = 18;
+	constexpr int     kIndent = 18;
 	constexpr int     kButtonWidth = 90;
 	constexpr int     kButtonHeight = 28;
 	constexpr int     kMaxRetries = 20;
 
 	const wchar_t kInstructions[] =
-		L"Give each OBS scene the name you will say to refer to it in voice commands. For example, the OBS scene "
-		L"\"Scene 1\" could be called \"opening scene\" or \"first scene\".\r\n"
+		L"Give each OBS scene, and each source in it, the names you will say to refer to it in voice commands. For "
+		L"example, the OBS scene \"Scene 1\" could be called \"opening scene\" or \"first scene\".\r\n"
 		L"\r\n"
-		L"\u2022  Type one or more spoken names in the box next to a scene, separated by commas, for example:  "
+		L"\u2022  Type one or more spoken names in the box next to a scene or source, separated by commas, for example:  "
 		L"opening scene, first scene\r\n"
+		L"\u2022  Click the arrow next to a scene to show or hide its sources. A source in several scenes has the same "
+		L"names in each. The audio commands use the source names, for example \"OBS mute voice\".\r\n"
 		L"\u2022  Use short, plain words that are easy to say; avoid symbols and punctuation.\r\n"
-		L"\u2022  Each spoken name can belong to only one scene.\r\n"
-		L"\u2022  Leave a box empty to use the scene's OBS name.\r\n"
-		L"\u2022  After adding or renaming scenes in OBS, click Refresh. Click Save to keep your changes.";
+		L"\u2022  A spoken name can belong to only one scene and to only one source.\r\n"
+		L"\u2022  Leave a box empty to use the OBS name.\r\n"
+		L"\u2022  After adding or renaming scenes or sources in OBS, click Refresh. Click Save to keep your changes.";
 
 	HWND               g_wnd = nullptr;
 	HWND               g_panel = nullptr;
 	HFONT              g_font = nullptr;
 	HFONT              g_bold = nullptr;
+	HTHEME             g_treeTheme = nullptr;  // draws the expand / collapse arrows like Explorer's tree
 	bool               g_loaded = false;
-	std::vector<Entry> g_entries;          // saved spoken names
+	std::vector<Entry> g_entries;          // saved spoken scene names
+	std::vector<Entry> g_sourceEntries;    // saved spoken source names
 	std::vector<Scene> g_scenes;           // last scene list from OBS
 	bool               g_scanned = false;  // g_scenes came from OBS at least once
+	std::map<std::wstring, std::vector<Source>> g_sceneSources;  // scene name -> its sources, from the last source scan
+	bool               g_sourcesScanned = false;
+	std::set<std::wstring> g_expanded;     // keys (Key()) of the scenes expanded in the window
 	std::vector<Row>   g_rows;
 	int                g_scrollY = 0;
+	int                g_contentHeight = 0;
+	bool               g_syncing = false;  // copying a source's text to its rows in other scenes
 	bool               g_connected = false;
 	bool               g_scanning = false;
 	std::wstring       g_scanError;
 	std::function<bool()> g_requester;
+	std::function<void()> g_onSourceNamesChanged;
 	UINT_PTR           g_retryTimer = 0;
 	int                g_retries = 0;
 
@@ -166,29 +195,29 @@ namespace
 		return j.is_object() ? j : nlohmann::json::object();
 	}
 
-	void EnsureLoaded()
+	// Reads one section of Settings.json, e.g. "scenes": { "spokenNames": [ { "sceneName", "sceneUuid", "spokenNames" } ] }.
+	std::vector<Entry> LoadEntries(const nlohmann::json& j, const char* section, const char* nameKey, const char* uuidKey,
+								   const wchar_t* what)
 	{
-		if (g_loaded) return;
-		g_loaded = true;
-		nlohmann::json j = LoadJson();
-		auto it = j.find("scenes");
+		std::vector<Entry> entries;
+		auto it = j.find(section);
 		if (it == j.end() || !it->is_object() || !it->contains("spokenNames") || !(*it)["spokenNames"].is_array())
 		{
-			LOG_INFO(L"No saved spoken scene names; every scene uses its OBS name");
-			return;
+			LOG_INFO(std::wstring(L"No saved spoken ") + what + L" names; every " + what + L" uses its OBS name");
+			return entries;
 		}
 		for (const nlohmann::json& e : (*it)["spokenNames"])
 		{
-			if (!e.is_object() || !e.contains("sceneName") || !e["sceneName"].is_string() ||
+			if (!e.is_object() || !e.contains(nameKey) || !e[nameKey].is_string() ||
 				!e.contains("spokenNames") || !e["spokenNames"].is_array())
 			{
-				LOG_WARN(L"Ignored an invalid spoken scene name entry in " + SettingsPath());
+				LOG_WARN(std::wstring(L"Ignored an invalid spoken ") + what + L" name entry in " + SettingsPath());
 				continue;
 			}
 			Entry entry;
-			entry.sceneName = FromUtf8(e["sceneName"].get<std::string>());
-			if (e.contains("sceneUuid") && e["sceneUuid"].is_string())
-				entry.sceneUuid = FromUtf8(e["sceneUuid"].get<std::string>());
+			entry.name = FromUtf8(e[nameKey].get<std::string>());
+			if (e.contains(uuidKey) && e[uuidKey].is_string())
+				entry.uuid = FromUtf8(e[uuidKey].get<std::string>());
 			for (const nlohmann::json& n : e["spokenNames"])
 			{
 				if (!n.is_string()) continue;
@@ -196,14 +225,23 @@ namespace
 					entry.spokenNames.push_back(std::move(name));
 			}
 			if (entry.spokenNames.empty()) continue;
-			LOG_DEBUG(L"Saved spoken names for scene \"" + entry.sceneName + L"\": " + JoinNames(entry.spokenNames));
-			g_entries.push_back(std::move(entry));
+			LOG_DEBUG(std::wstring(L"Saved spoken names for ") + what + L" \"" + entry.name + L"\": " + JoinNames(entry.spokenNames));
+			entries.push_back(std::move(entry));
 		}
-		LOG_INFO(L"Loaded spoken names for " + std::to_wstring(g_entries.size()) + L" scene(s) from " + SettingsPath());
+		LOG_INFO(std::wstring(L"Loaded spoken names for ") + std::to_wstring(entries.size()) + L" " + what + L"(s) from " + SettingsPath());
+		return entries;
 	}
 
-	// Other sections of Settings.json are preserved.
-	bool SaveSettings(const std::vector<Entry>& entries)
+	void EnsureLoaded()
+	{
+		if (g_loaded) return;
+		g_loaded = true;
+		const nlohmann::json j = LoadJson();
+		g_entries = LoadEntries(j, "scenes", "sceneName", "sceneUuid", L"scene");
+		g_sourceEntries = LoadEntries(j, "sources", "sourceName", "sourceUuid", L"source");
+	}
+
+	nlohmann::json EntriesJson(const std::vector<Entry>& entries, const char* nameKey, const char* uuidKey)
 	{
 		nlohmann::json list = nlohmann::json::array();
 		for (const Entry& e : entries)
@@ -211,43 +249,65 @@ namespace
 			nlohmann::json names = nlohmann::json::array();
 			for (const std::wstring& n : e.spokenNames)
 				names.push_back(ToUtf8(n));
-			list.push_back({ { "sceneName", ToUtf8(e.sceneName) }, { "sceneUuid", ToUtf8(e.sceneUuid) }, { "spokenNames", names } });
+			list.push_back({ { nameKey, ToUtf8(e.name) }, { uuidKey, ToUtf8(e.uuid) }, { "spokenNames", names } });
 		}
+		return { { "spokenNames", list } };
+	}
+
+	// Other sections of Settings.json are preserved.
+	bool SaveSettings(const std::vector<Entry>& scenes, const std::vector<Entry>& sources)
+	{
 		nlohmann::json j = LoadJson();
-		j["scenes"] = { { "spokenNames", list } };
+		j["scenes"] = EntriesJson(scenes, "sceneName", "sceneUuid");
+		j["sources"] = EntriesJson(sources, "sourceName", "sourceUuid");
 		std::string s;
 		try { s = j.dump(2); }
 		catch (const std::exception& e)
 		{
-			LOG_ERROR(std::string("Could not serialize the spoken scene names: ") + e.what());
+			LOG_ERROR(std::string("Could not serialize the spoken scene and source names: ") + e.what());
 			return false;
 		}
 		std::ofstream f(SettingsPath(), std::ios::binary | std::ios::trunc);
 		f.write(s.data(), (std::streamsize)s.size());
 		if (!f.good())
 		{
-			LOG_ERROR(L"Could not write the spoken scene names to " + SettingsPath());
+			LOG_ERROR(L"Could not write the spoken scene and source names to " + SettingsPath());
 			return false;
 		}
-		LOG_INFO(L"Saved spoken names for " + std::to_wstring(entries.size()) + L" scene(s) to " + SettingsPath());
+		LOG_INFO(L"Saved spoken names for " + std::to_wstring(scenes.size()) + L" scene(s) and " + std::to_wstring(sources.size()) +
+				 L" source(s) to " + SettingsPath());
 		return true;
 	}
 
-	// The entry for a scene: matched by UUID, otherwise by name unless the entry's UUID belongs to another
-	// scene in OBS (a scene that was renamed, while a new scene took its old name).
-	int FindEntry(const std::vector<Entry>& entries, const Scene& scene)
+	// Identifies a scene or source across scans: its UUID, or its name when OBS does not report UUIDs.
+	std::wstring Key(const std::wstring& name, const std::wstring& uuid)
 	{
-		if (!scene.uuid.empty())
+		return uuid.empty() ? L"name:" + name : L"uuid:" + uuid;
+	}
+
+	bool UuidInObs(Kind kind, const std::wstring& uuid)
+	{
+		if (kind == Kind::Scene)
+			return std::any_of(g_scenes.begin(), g_scenes.end(), [&](const Scene& s) { return s.uuid == uuid; });
+		for (const auto& [scene, sources] : g_sceneSources)
+			for (const Source& s : sources)
+				if (s.uuid == uuid)
+					return true;
+		return false;
+	}
+
+	// The entry for a scene or source: matched by UUID, otherwise by name unless the entry's UUID belongs to another
+	// scene or source in OBS (one that was renamed, while a new one took its old name).
+	int FindEntry(const std::vector<Entry>& entries, Kind kind, const std::wstring& name, const std::wstring& uuid)
+	{
+		if (!uuid.empty())
 			for (size_t i = 0; i < entries.size(); ++i)
-				if (entries[i].sceneUuid == scene.uuid)
+				if (entries[i].uuid == uuid)
 					return (int)i;
 		for (size_t i = 0; i < entries.size(); ++i)
 		{
 			const Entry& e = entries[i];
-			if (e.sceneName != scene.name) continue;
-			const bool uuidInUse = !e.sceneUuid.empty() &&
-				std::any_of(g_scenes.begin(), g_scenes.end(), [&](const Scene& s) { return s.uuid == e.sceneUuid; });
-			if (!uuidInUse)
+			if (e.name == name && (e.uuid.empty() || !UuidInObs(kind, e.uuid)))
 				return (int)i;
 		}
 		return -1;
@@ -255,8 +315,18 @@ namespace
 
 	std::vector<std::wstring> SpokenNamesFor(const Scene& scene)
 	{
-		const int i = FindEntry(g_entries, scene);
+		const int i = FindEntry(g_entries, Kind::Scene, scene.name, scene.uuid);
 		return i >= 0 ? g_entries[i].spokenNames : std::vector<std::wstring>{ scene.name };
+	}
+
+	// The number of different sources in all scenes.
+	size_t SourceCount()
+	{
+		std::set<std::wstring> keys;
+		for (const auto& [scene, sources] : g_sceneSources)
+			for (const Source& s : sources)
+				keys.insert(Key(s.name, s.uuid));
+		return keys.size();
 	}
 
 	void PublishSummary()
@@ -372,7 +442,14 @@ namespace
 			return L"Could not get the scenes from OBS: " + g_scanError;
 		if (g_rows.empty())
 			return L"OBS has no scenes.";
-		return std::to_wstring(g_rows.size()) + (g_rows.size() == 1 ? L" scene found in OBS." : L" scenes found in OBS.");
+		const size_t scenes = (size_t)std::count_if(g_rows.begin(), g_rows.end(), [](const Row& r) { return r.kind == Kind::Scene; });
+		std::wstring text = std::to_wstring(scenes) + (scenes == 1 ? L" scene" : L" scenes");
+		if (g_sourcesScanned)
+		{
+			const size_t sources = SourceCount();
+			text += L" and " + std::to_wstring(sources) + (sources == 1 ? L" source" : L" sources");
+		}
+		return text + L" found in OBS.";
 	}
 
 	void UpdateStatus()
@@ -410,9 +487,28 @@ namespace
 		RequestScenes();
 	}
 
+	bool IsExpanded(const Row& sceneRow)
+	{
+		return g_expanded.count(Key(sceneRow.name, sceneRow.uuid)) != 0;
+	}
+
+	// Gives every visible row its y in the panel's content: every scene, and the sources of expanded scenes.
+	void ComputeRowTops()
+	{
+		int y = kRowPad;
+		for (Row& r : g_rows)
+		{
+			const bool visible = r.kind == Kind::Scene || IsExpanded(g_rows[r.sceneRow]);
+			r.top = visible ? y : -1;
+			if (visible)
+				y += kRowHeight;
+		}
+		g_contentHeight = y + kRowPad;
+	}
+
 	int ContentHeight()
 	{
-		return kRowPad * 2 + (int)g_rows.size() * kRowHeight;
+		return g_contentHeight;
 	}
 
 	void LayoutRows()
@@ -422,12 +518,23 @@ namespace
 		GetClientRect(g_panel, &rc);
 		const int editX = 8 + kLabelWidth + 10;
 		const int editW = (std::max)(60, (int)rc.right - editX - 8);
-		HDWP dwp = BeginDeferWindowPos((int)g_rows.size() * 2);
-		for (size_t i = 0; i < g_rows.size(); ++i)
+		const UINT hide = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_HIDEWINDOW;
+		const UINT show = SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW;
+		HDWP dwp = BeginDeferWindowPos((int)g_rows.size() * 3);
+		for (const Row& r : g_rows)
 		{
-			const int y = kRowPad + (int)i * kRowHeight - g_scrollY;
-			if (dwp) dwp = DeferWindowPos(dwp, g_rows[i].label, nullptr, 8, y + 7, kLabelWidth, 20, SWP_NOZORDER | SWP_NOACTIVATE);
-			if (dwp) dwp = DeferWindowPos(dwp, g_rows[i].edit, nullptr, editX, y + 3, editW, 25, SWP_NOZORDER | SWP_NOACTIVATE);
+			if (r.top < 0)
+			{
+				for (HWND h : { r.expander, r.label, r.edit })
+					if (h && dwp) dwp = DeferWindowPos(dwp, h, nullptr, 0, 0, 0, 0, hide);
+				continue;
+			}
+			const int y = r.top - g_scrollY;
+			const int labelX = 8 + kExpanderSize + 4 + r.depth * kIndent;
+			if (r.expander && dwp)
+				dwp = DeferWindowPos(dwp, r.expander, nullptr, 8, y + (kRowHeight - kExpanderSize) / 2, kExpanderSize, kExpanderSize, show);
+			if (dwp) dwp = DeferWindowPos(dwp, r.label, nullptr, labelX, y + 7, (std::max)(20, 8 + kLabelWidth - labelX), 20, show);
+			if (dwp) dwp = DeferWindowPos(dwp, r.edit, nullptr, editX, y + 3, editW, 25, show);
 		}
 		if (dwp) EndDeferWindowPos(dwp);
 	}
@@ -435,6 +542,7 @@ namespace
 	void UpdateScrollBar()
 	{
 		if (!g_panel) return;
+		ComputeRowTops();
 		RECT rc;
 		GetClientRect(g_panel, &rc);
 		const int content = ContentHeight();
@@ -463,9 +571,10 @@ namespace
 	// Scrolls so the row is fully visible, e.g. when the user tabs to an edit box below the visible area.
 	void EnsureRowVisible(size_t row)
 	{
+		if (row >= g_rows.size() || g_rows[row].top < 0) return;
 		RECT rc;
 		GetClientRect(g_panel, &rc);
-		const int top = kRowPad + (int)row * kRowHeight;
+		const int top = g_rows[row].top;
 		if (top - kRowPad < g_scrollY)
 			ScrollTo(top - kRowPad);
 		else if (top + kRowHeight + kRowPad > g_scrollY + rc.bottom)
@@ -493,59 +602,115 @@ namespace
 		return GetGUIThreadInfo(GetCurrentThreadId(), &gti) ? gti.hwndFocus : nullptr;
 	}
 
-	// Fills the panel from g_scenes. Text the user typed but did not save is kept for scenes still in OBS.
+	std::wstring ExpanderText(const Row& sceneRow, bool expanded)
+	{
+		return (expanded ? L"Hide the sources of " : L"Show the sources of ") + sceneRow.name;
+	}
+
+	// Adds a row with its controls (hidden until LayoutRows shows it). The edit box shows the text in 'typed' for the
+	// row's key, or the saved spoken names, or the OBS name.
+	bool AddRow(Kind kind, const std::wstring& name, const std::wstring& uuid, int depth, bool isGroup, size_t sceneRow,
+				bool expandable, const std::map<std::wstring, std::wstring>& typed)
+	{
+		HINSTANCE hi = GetModuleHandleW(nullptr);
+		Row row;
+		row.kind = kind;
+		row.name = name;
+		row.uuid = uuid;
+		row.depth = depth;
+		row.isGroup = isGroup;
+		row.sceneRow = sceneRow;
+		const std::vector<Entry>& entries = kind == Kind::Scene ? g_entries : g_sourceEntries;
+		const int entry = FindEntry(entries, kind, name, uuid);
+		row.initialText = entry >= 0 ? JoinNames(entries[entry].spokenNames) : name;
+		const auto t = typed.find(Key(name, uuid));
+		const std::wstring text = t != typed.end() ? t->second : row.initialText;
+		const std::wstring labelText = isGroup ? name + L" (group)" : name;
+		const int id = kFirstEditId + (int)g_rows.size() * 2;
+
+		if (expandable)
+			row.expander = CreateWindowExW(0, L"BUTTON", ExpanderText(row, IsExpanded(row)).c_str(),
+										   WS_CHILD | WS_TABSTOP | BS_OWNERDRAW | BS_NOTIFY,
+										   0, 0, 0, 0, g_panel, (HMENU)(INT_PTR)(id + 1), hi, nullptr);
+		row.label = CreateWindowExW(0, L"STATIC", labelText.c_str(),
+									WS_CHILD | SS_NOPREFIX | SS_ENDELLIPSIS | (expandable ? SS_NOTIFY : 0),
+									0, 0, 0, 0, g_panel, (HMENU)(INT_PTR)IDC_STATIC, hi, nullptr);
+		row.edit = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", text.c_str(), WS_CHILD | WS_TABSTOP | ES_AUTOHSCROLL,
+								   0, 0, 0, 0, g_panel, (HMENU)(INT_PTR)id, hi, nullptr);
+		if (!row.label || !row.edit || (expandable && !row.expander))
+		{
+			LOG_ERROR(std::wstring(L"Creating the controls for ") + (kind == Kind::Scene ? L"scene" : L"source") + L" \"" + name +
+					  L"\" failed: " + Logger::Win32Error(GetLastError()));
+			for (HWND h : { row.expander, row.label, row.edit })
+				if (h) DestroyWindow(h);
+			return false;
+		}
+		SendMessageW(row.label, WM_SETFONT, (WPARAM)UiFont(), FALSE);
+		SendMessageW(row.edit, WM_SETFONT, (WPARAM)UiFont(), FALSE);
+		SendMessageW(row.edit, EM_LIMITTEXT, 1000, 0);
+		g_rows.push_back(std::move(row));
+		return true;
+	}
+
+	// Fills the panel from g_scenes and g_sceneSources. Text the user typed but did not save is kept for scenes and
+	// sources still in OBS, and so are the scroll position and the focused box.
 	void BuildRows()
 	{
 		if (!g_panel) return;
-		std::vector<std::pair<Scene, std::wstring>> typed;
+		std::map<std::wstring, std::wstring> typedScenes, typedSources;  // key -> text typed but not saved
 		for (const Row& r : g_rows)
 		{
 			std::wstring text = EditText(r.edit);
 			if (text != r.initialText)
-				typed.emplace_back(r.scene, std::move(text));
+				(r.kind == Kind::Scene ? typedScenes : typedSources).emplace(Key(r.name, r.uuid), std::move(text));
 		}
-		const bool hadFocus = IsChild(g_panel, FocusedWindow()) != FALSE;
+		const HWND oldFocus = FocusedWindow();
+		const bool hadFocus = IsChild(g_panel, oldFocus) != FALSE;
+		std::wstring focusScene, focusKey;  // the focused row: the key of its scene and its own key
+		bool focusOnExpander = false;
 		for (const Row& r : g_rows)
-		{
-			DestroyWindow(r.label);
-			DestroyWindow(r.edit);
-		}
-		g_rows.clear();
-		g_scrollY = 0;
-
-		HINSTANCE hi = GetModuleHandleW(nullptr);
-		for (size_t i = 0; i < g_scenes.size(); ++i)
-		{
-			Row row;
-			row.scene = g_scenes[i];
-			const int entry = FindEntry(g_entries, row.scene);
-			row.initialText = entry >= 0 ? JoinNames(g_entries[entry].spokenNames) : row.scene.name;
-			std::wstring text = row.initialText;
-			for (const auto& t : typed)
-				if ((!t.first.uuid.empty() && t.first.uuid == row.scene.uuid) || (t.first.uuid.empty() && t.first.name == row.scene.name))
-					text = t.second;
-
-			row.label = CreateWindowExW(0, L"STATIC", row.scene.name.c_str(), WS_CHILD | WS_VISIBLE | SS_NOPREFIX | SS_ENDELLIPSIS,
-										0, 0, 0, 0, g_panel, (HMENU)(INT_PTR)IDC_STATIC, hi, nullptr);
-			row.edit = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", text.c_str(), WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
-									   0, 0, 0, 0, g_panel, (HMENU)(INT_PTR)(kFirstEditId + i), hi, nullptr);
-			if (!row.label || !row.edit)
+			if (oldFocus && (oldFocus == r.edit || oldFocus == r.expander))
 			{
-				LOG_ERROR(L"Creating the controls for scene \"" + row.scene.name + L"\" failed: " + Logger::Win32Error(GetLastError()));
-				if (row.label) DestroyWindow(row.label);
-				if (row.edit) DestroyWindow(row.edit);
-				continue;
+				focusScene = Key(g_rows[r.sceneRow].name, g_rows[r.sceneRow].uuid);
+				focusKey = Key(r.name, r.uuid);
+				focusOnExpander = oldFocus == r.expander;
+				break;
 			}
-			SendMessageW(row.label, WM_SETFONT, (WPARAM)UiFont(), FALSE);
-			SendMessageW(row.edit, WM_SETFONT, (WPARAM)UiFont(), FALSE);
-			SendMessageW(row.edit, EM_LIMITTEXT, 1000, 0);
-			g_rows.push_back(std::move(row));
+		const int oldScrollY = g_scrollY;
+		for (const Row& r : g_rows)
+			for (HWND h : { r.expander, r.label, r.edit })
+				if (h) DestroyWindow(h);
+		g_rows.clear();
+
+		for (const Scene& scene : g_scenes)
+		{
+			const size_t sceneRow = g_rows.size();
+			const auto sources = g_sceneSources.find(scene.name);
+			const bool hasSources = sources != g_sceneSources.end() && !sources->second.empty();
+			if (!AddRow(Kind::Scene, scene.name, scene.uuid, 0, false, sceneRow, hasSources, typedScenes) || !hasSources)
+				continue;
+			for (const Source& s : sources->second)
+				AddRow(Kind::Source, s.name, s.uuid, s.depth + 1, s.isGroup, sceneRow, false, typedSources);
 		}
+		g_scrollY = oldScrollY;
 		UpdateScrollBar();
 		InvalidateRect(g_panel, nullptr, TRUE);
 		EnableWindow(GetDlgItem(g_wnd, IDOK), !g_rows.empty());
+
+		HWND restore = nullptr;
+		for (size_t i = 0; i < g_rows.size() && !focusKey.empty(); ++i)
+		{
+			const Row& r = g_rows[i];
+			if (r.top >= 0 && Key(r.name, r.uuid) == focusKey && Key(g_rows[r.sceneRow].name, g_rows[r.sceneRow].uuid) == focusScene)
+			{
+				restore = focusOnExpander && r.expander ? r.expander : r.edit;
+				break;
+			}
+		}
 		const HWND focus = FocusedWindow();
-		if (!g_rows.empty() && (hadFocus || focus == g_wnd || (GetActiveWindow() == g_wnd && !focus)))
+		if (restore)
+			SetFocus(restore);
+		else if (!g_rows.empty() && (hadFocus || focus == g_wnd || (GetActiveWindow() == g_wnd && !focus)))
 		{
 			SetFocus(g_rows[0].edit);
 			SendMessageW(g_rows[0].edit, EM_SETSEL, 0, -1);
@@ -553,81 +718,219 @@ namespace
 		UpdateStatus();
 	}
 
-	// Saves the edit boxes. Returns false (and leaves the window open) when a spoken name is used by two
-	// scenes or the file cannot be written.
-	bool SaveFromWindow()
+	// Shows or hides the sources of a scene.
+	void ToggleExpanded(size_t sceneRow)
 	{
-		// Every scene's effective names, including the OBS name of a scene left empty, must be unique.
-		std::map<std::wstring, std::vector<size_t>> owners;
-		std::vector<std::vector<std::wstring>> parsed(g_rows.size());
+		if (sceneRow >= g_rows.size() || !g_rows[sceneRow].expander) return;
+		const Row& scene = g_rows[sceneRow];
+		const std::wstring key = Key(scene.name, scene.uuid);
+		const bool expand = !g_expanded.count(key);
+		if (expand)
+			g_expanded.insert(key);
+		else
+			g_expanded.erase(key);
+		LOG_INFO(std::wstring(L"User ") + (expand ? L"expanded" : L"collapsed") + L" scene \"" + scene.name + L"\" in the Spoken Names window");
+		SetWindowTextW(scene.expander, ExpanderText(scene, expand).c_str());
+
+		// A hidden window keeps the focus, so move it out of the rows being hidden first.
+		size_t lastRow = sceneRow;
+		const HWND focus = FocusedWindow();
+		for (size_t i = sceneRow + 1; i < g_rows.size() && g_rows[i].kind == Kind::Source && g_rows[i].sceneRow == sceneRow; ++i)
+		{
+			lastRow = i;
+			if (!expand && focus && focus == g_rows[i].edit)
+				SetFocus(scene.expander);
+		}
+		UpdateScrollBar();
+		InvalidateRect(scene.expander, nullptr, FALSE);
+		InvalidateRect(g_panel, nullptr, TRUE);
+		if (expand)
+		{
+			EnsureRowVisible(lastRow);
+			EnsureRowVisible(sceneRow);
+		}
+	}
+
+	// A source in several scenes has a row in each; they share the same spoken names, so typing in one box changes
+	// the others too.
+	void SyncSourceText(size_t row)
+	{
+		if (g_syncing || row >= g_rows.size() || g_rows[row].kind != Kind::Source) return;
+		g_syncing = true;
+		const std::wstring key = Key(g_rows[row].name, g_rows[row].uuid);
+		const std::wstring text = EditText(g_rows[row].edit);
+		for (size_t i = 0; i < g_rows.size(); ++i)
+			if (i != row && g_rows[i].kind == Kind::Source && Key(g_rows[i].name, g_rows[i].uuid) == key && EditText(g_rows[i].edit) != text)
+				SetWindowTextW(g_rows[i].edit, text.c_str());
+		g_syncing = false;
+	}
+
+	void DrawExpander(const DRAWITEMSTRUCT& dis, bool expanded)
+	{
+		FillRect(dis.hDC, &dis.rcItem, GetSysColorBrush(COLOR_WINDOW));
+		if (!g_treeTheme)
+		{
+			g_treeTheme = OpenThemeData(g_panel, L"Explorer::TreeView");
+			if (!g_treeTheme)
+				g_treeTheme = OpenThemeData(g_panel, L"TreeView");
+		}
+		const RECT& rc = dis.rcItem;
+		bool drawn = false;
+		if (g_treeTheme)
+		{
+			const int state = expanded ? GLPS_OPENED : GLPS_CLOSED;
+			SIZE size = { 16, 16 };
+			GetThemePartSize(g_treeTheme, dis.hDC, TVP_GLYPH, state, nullptr, TS_DRAW, &size);
+			const int x = rc.left + (rc.right - rc.left - size.cx) / 2;
+			const int y = rc.top + (rc.bottom - rc.top - size.cy) / 2;
+			const RECT glyph = { x, y, x + size.cx, y + size.cy };
+			drawn = SUCCEEDED(DrawThemeBackground(g_treeTheme, dis.hDC, TVP_GLYPH, state, &glyph, nullptr));
+		}
+		if (!drawn)
+		{
+			const int cx = (rc.left + rc.right) / 2, cy = (rc.top + rc.bottom) / 2;
+			const POINT open[3] = { { cx - 4, cy - 2 }, { cx + 4, cy - 2 }, { cx, cy + 2 } };
+			const POINT closed[3] = { { cx - 2, cy - 4 }, { cx + 2, cy }, { cx - 2, cy + 4 } };
+			HGDIOBJ oldBrush = SelectObject(dis.hDC, GetStockObject(DC_BRUSH));
+			HGDIOBJ oldPen = SelectObject(dis.hDC, GetStockObject(DC_PEN));
+			SetDCBrushColor(dis.hDC, GetSysColor(COLOR_WINDOWTEXT));
+			SetDCPenColor(dis.hDC, GetSysColor(COLOR_WINDOWTEXT));
+			Polygon(dis.hDC, expanded ? open : closed, 3);
+			SelectObject(dis.hDC, oldPen);
+			SelectObject(dis.hDC, oldBrush);
+		}
+		if ((dis.itemState & ODS_FOCUS) && !(dis.itemState & ODS_NOFOCUSRECT))
+			DrawFocusRect(dis.hDC, &dis.rcItem);
+	}
+
+	// A scene or source in the window (once, even when a source is in several scenes) and the names typed for it.
+	struct Named
+	{
+		std::wstring name;
+		std::wstring uuid;
+		size_t row = 0;
+		std::vector<std::wstring> parsed;
+	};
+
+	std::vector<Named> NamedItems(Kind kind)
+	{
+		std::vector<Named> items;
+		std::set<std::wstring> seen;
 		for (size_t i = 0; i < g_rows.size(); ++i)
 		{
-			parsed[i] = ParseSpokenNames(EditText(g_rows[i].edit));
-			const std::vector<std::wstring> effective = parsed[i].empty() ? std::vector<std::wstring>{ g_rows[i].scene.name } : parsed[i];
-			for (const std::wstring& name : effective)
+			const Row& r = g_rows[i];
+			if (r.kind == kind && seen.insert(Key(r.name, r.uuid)).second)
+				items.push_back(Named{ r.name, r.uuid, i, ParseSpokenNames(EditText(r.edit)) });
+		}
+		return items;
+	}
+
+	// Lists the spoken names (including the OBS name of an item left empty) used by more than one item; firstConflict
+	// receives the lowest row of an item that repeats a name.
+	std::wstring Conflicts(const std::vector<Named>& items, const wchar_t* nouns, size_t& firstConflict)
+	{
+		std::map<std::wstring, std::vector<size_t>> owners;
+		for (size_t i = 0; i < items.size(); ++i)
+			for (const std::wstring& name : items[i].parsed.empty() ? std::vector<std::wstring>{ items[i].name } : items[i].parsed)
 				owners[Normalize(name)].push_back(i);
-		}
 		std::wstring conflicts;
-		size_t firstConflict = g_rows.size();
-		for (const auto& [name, rows] : owners)
+		for (const auto& [name, users] : owners)
 		{
-			if (rows.size() < 2) continue;
-			conflicts += L"\u2022  \"" + name + L"\" is used by:";
-			for (size_t i = 0; i < rows.size(); ++i)
-				conflicts += (i ? L", \"" : L" \"") + g_rows[rows[i]].scene.name + L"\"";
+			if (users.size() < 2) continue;
+			conflicts += L"\u2022  \"" + name + L"\" is used by the " + nouns + L":";
+			for (size_t i = 0; i < users.size(); ++i)
+				conflicts += (i ? L", \"" : L" \"") + items[users[i]].name + L"\"";
 			conflicts += L"\r\n";
-			firstConflict = (std::min)(firstConflict, rows[1]);
+			firstConflict = (std::min)(firstConflict, items[users[1]].row);
 		}
+		return conflicts;
+	}
+
+	// The saved entries updated with the typed names. Entries of items that are not in OBS now (e.g. in another scene
+	// collection) are kept. 'changes' receives a line per item whose names changed.
+	std::vector<Entry> UpdatedEntries(std::vector<Entry> entries, Kind kind, const std::vector<Named>& items, std::wstring& changes)
+	{
+		for (const Named& item : items)
+		{
+			const int index = FindEntry(entries, kind, item.name, item.uuid);
+			const std::wstring before = index >= 0 ? JoinNames(entries[index].spokenNames) : std::wstring();
+			const bool isDefault = item.parsed.empty() || (item.parsed.size() == 1 && Normalize(item.parsed[0]) == Normalize(item.name));
+			if (isDefault)
+			{
+				if (index >= 0)
+					entries.erase(entries.begin() + index);
+			}
+			else if (index >= 0)
+				entries[index] = Entry{ item.name, item.uuid, item.parsed };
+			else
+				entries.push_back(Entry{ item.name, item.uuid, item.parsed });
+			const std::wstring after = isDefault ? std::wstring() : JoinNames(item.parsed);
+			if (before != after)
+				changes += std::wstring(L"\n") + (kind == Kind::Scene ? L"Scene \"" : L"Source \"") + item.name + L"\": " +
+						   (after.empty() ? L"(OBS name)" : after) + L" (was " + (before.empty() ? L"(OBS name)" : before) + L")";
+		}
+		return entries;
+	}
+
+	// Saves the edit boxes. Returns false (and leaves the window open) when a spoken name is used by two scenes or
+	// two sources, or the file cannot be written.
+	bool SaveFromWindow()
+	{
+		const std::vector<Named> scenes = NamedItems(Kind::Scene);
+		const std::vector<Named> sources = NamedItems(Kind::Source);
+		size_t firstConflict = g_rows.size();
+		const std::wstring conflicts = Conflicts(scenes, L"scenes", firstConflict) + Conflicts(sources, L"sources", firstConflict);
 		if (!conflicts.empty())
 		{
-			LOG_WARN(L"Spoken scene names not saved: a spoken name belongs to more than one scene:\n" + conflicts);
-			MessageBoxW(g_wnd, (L"Each spoken name can belong to only one scene, so OBS-Talk knows which scene you mean.\r\n\r\n" +
-								conflicts + L"\r\nChange the names (or give the scene a different spoken name) and save again.").c_str(),
-						kTitle, MB_OK | MB_ICONWARNING);
+			// The rows can be rebuilt while the message box is open (OBS reports a change), so remember the row by key.
+			std::wstring conflictScene, conflictKey;
+			Kind conflictKind = Kind::Scene;
 			if (firstConflict < g_rows.size())
 			{
-				EnsureRowVisible(firstConflict);
-				SetFocus(g_rows[firstConflict].edit);
-				SendMessageW(g_rows[firstConflict].edit, EM_SETSEL, 0, -1);
+				const Row& r = g_rows[firstConflict];
+				conflictScene = Key(g_rows[r.sceneRow].name, g_rows[r.sceneRow].uuid);
+				conflictKey = Key(r.name, r.uuid);
+				conflictKind = r.kind;
+			}
+			LOG_WARN(L"Spoken names not saved: a spoken name belongs to more than one scene or source:\n" + conflicts);
+			MessageBoxW(g_wnd, (L"A spoken name can belong to only one scene and to only one source, so OBS-Talk knows which "
+								L"one you mean.\r\n\r\n" + conflicts + L"\r\nChange the names and save again.").c_str(),
+						kTitle, MB_OK | MB_ICONWARNING);
+			for (size_t i = 0; g_wnd && !conflictKey.empty() && i < g_rows.size(); ++i)
+			{
+				const Row& r = g_rows[i];
+				if (r.kind != conflictKind || Key(r.name, r.uuid) != conflictKey ||
+					Key(g_rows[r.sceneRow].name, g_rows[r.sceneRow].uuid) != conflictScene)
+					continue;
+				if (r.top < 0)
+					ToggleExpanded(r.sceneRow);
+				EnsureRowVisible(i);
+				SetFocus(g_rows[i].edit);
+				SendMessageW(g_rows[i].edit, EM_SETSEL, 0, -1);
+				break;
 			}
 			return false;
 		}
 
-		// Entries of scenes that are not in OBS now (e.g. another scene collection) are kept.
-		std::vector<Entry> updated = g_entries;
-		std::wstring changes;
-		for (size_t i = 0; i < g_rows.size(); ++i)
+		std::wstring sceneChanges, sourceChanges;
+		std::vector<Entry> updatedScenes = UpdatedEntries(g_entries, Kind::Scene, scenes, sceneChanges);
+		std::vector<Entry> updatedSources = UpdatedEntries(g_sourceEntries, Kind::Source, sources, sourceChanges);
+		const std::wstring changes = sceneChanges + sourceChanges;
+		LOG_INFO(L"User saved the spoken names" + (changes.empty() ? std::wstring(L"; nothing changed") : L":" + changes));
+		if (!SaveSettings(updatedScenes, updatedSources))
 		{
-			const Scene& scene = g_rows[i].scene;
-			const int index = FindEntry(updated, scene);
-			const std::wstring before = index >= 0 ? JoinNames(updated[index].spokenNames) : std::wstring();
-			const bool isDefault = parsed[i].empty() || (parsed[i].size() == 1 && Normalize(parsed[i][0]) == Normalize(scene.name));
-			if (isDefault)
-			{
-				if (index >= 0)
-					updated.erase(updated.begin() + index);
-			}
-			else if (index >= 0)
-				updated[index] = Entry{ scene.name, scene.uuid, parsed[i] };
-			else
-				updated.push_back(Entry{ scene.name, scene.uuid, parsed[i] });
-			const std::wstring after = isDefault ? std::wstring() : JoinNames(parsed[i]);
-			if (before != after)
-				changes += L"\n\"" + scene.name + L"\": " + (after.empty() ? L"(OBS name)" : after) +
-						   L" (was " + (before.empty() ? L"(OBS name)" : before) + L")";
-		}
-		LOG_INFO(L"User saved the spoken scene names" + (changes.empty() ? std::wstring(L"; nothing changed") : L":" + changes));
-		if (!SaveSettings(updated))
-		{
-			MessageBoxW(g_wnd, (L"Could not save the spoken scene names to\n" + SettingsPath()).c_str(), kTitle, MB_OK | MB_ICONERROR);
+			MessageBoxW(g_wnd, (L"Could not save the spoken names to\n" + SettingsPath()).c_str(), kTitle, MB_OK | MB_ICONERROR);
 			return false;
 		}
-		g_entries = std::move(updated);
-		for (size_t i = 0; i < g_rows.size(); ++i)
-			g_rows[i].initialText = EditText(g_rows[i].edit);
+		g_entries = std::move(updatedScenes);
+		g_sourceEntries = std::move(updatedSources);
+		for (Row& r : g_rows)
+			r.initialText = EditText(r.edit);
 		PublishSummary();
-		StatusWindow::AddEvent(L"Scenes", L"Spoken scene names saved: " + Summary());
+		StatusWindow::AddEvent(L"Scenes", L"Spoken names saved: " + Summary());
 		PublishSceneFacts();
+		if (!sourceChanges.empty() && g_onSourceNamesChanged)
+			g_onSourceNamesChanged();
 		return true;
 	}
 
@@ -635,15 +938,15 @@ namespace
 	bool ConfirmDiscard()
 	{
 		if (!g_wnd || !HasChanges()) return true;
-		const int answer = MessageBoxW(g_wnd, L"Save your changes to the spoken scene names?", kTitle, MB_YESNOCANCEL | MB_ICONQUESTION);
+		const int answer = MessageBoxW(g_wnd, L"Save your changes to the spoken names?", kTitle, MB_YESNOCANCEL | MB_ICONQUESTION);
 		if (answer == IDYES)
 			return SaveFromWindow();
 		if (answer == IDNO)
 		{
-			LOG_INFO(L"User closed the Name Scenes window without saving the changes");
+			LOG_INFO(L"User closed the Spoken Names window without saving the changes");
 			return true;
 		}
-		LOG_INFO(L"User cancelled closing the Name Scenes window");
+		LOG_INFO(L"User cancelled closing the Spoken Names window");
 		return false;
 	}
 
@@ -722,16 +1025,68 @@ namespace
 			ScrollTo(g_scrollY - MulDiv(GET_WHEEL_DELTA_WPARAM(wParam), kRowHeight * 2, WHEEL_DELTA));
 			return 0;
 		case WM_COMMAND:
-			if (HIWORD(wParam) == EN_SETFOCUS)
+		{
+			const HWND ctl = (HWND)lParam;
+			const WORD code = HIWORD(wParam);
+			for (size_t i = 0; ctl && i < g_rows.size(); ++i)
 			{
-				for (size_t i = 0; i < g_rows.size(); ++i)
-					if ((HWND)lParam == g_rows[i].edit)
-					{
+				const Row& r = g_rows[i];
+				if (ctl == r.edit)
+				{
+					if (code == EN_SETFOCUS)
 						EnsureRowVisible(i);
-						break;
+					else if (code == EN_CHANGE)
+						SyncSourceText(i);
+					break;
+				}
+				if (r.expander && ctl == r.expander)
+				{
+					if (code == BN_CLICKED || code == BN_DOUBLECLICKED)
+						ToggleExpanded(i);
+					else if (code == BN_SETFOCUS || code == BN_KILLFOCUS)
+					{
+						if (code == BN_SETFOCUS)
+							EnsureRowVisible(i);
+						InvalidateRect(r.expander, nullptr, FALSE);
 					}
+					break;
+				}
+				if (ctl == r.label)
+				{
+					// Double-clicking a scene's name shows or hides its sources, like a tree.
+					if (code == STN_DBLCLK && r.expander)
+						ToggleExpanded(i);
+					break;
+				}
 			}
 			return 0;
+		}
+		case WM_DRAWITEM:
+		{
+			const auto* dis = reinterpret_cast<const DRAWITEMSTRUCT*>(lParam);
+			for (const Row& r : g_rows)
+				if (r.expander && dis->hwndItem == r.expander)
+				{
+					DrawExpander(*dis, IsExpanded(r));
+					return TRUE;
+				}
+			break;
+		}
+		case WM_THEMECHANGED:
+			if (g_treeTheme)
+			{
+				CloseThemeData(g_treeTheme);
+				g_treeTheme = nullptr;
+			}
+			InvalidateRect(hWnd, nullptr, TRUE);
+			break;
+		case WM_DESTROY:
+			if (g_treeTheme)
+			{
+				CloseThemeData(g_treeTheme);
+				g_treeTheme = nullptr;
+			}
+			break;
 		case WM_CTLCOLORSTATIC:
 			SetBkColor((HDC)wParam, GetSysColor(COLOR_WINDOW));
 			SetTextColor((HDC)wParam, GetSysColor(COLOR_WINDOWTEXT));
@@ -766,13 +1121,13 @@ namespace
 		{
 			HWND ctl = CreateWindowExW(exStyle, cls, text, WS_CHILD | WS_VISIBLE | style, 0, 0, 0, 0, hWnd, (HMENU)(INT_PTR)id, hi, nullptr);
 			if (!ctl)
-				LOG_ERROR(std::wstring(L"Creating a ") + cls + L" control in the Name Scenes window failed: " + Logger::Win32Error(GetLastError()));
+				LOG_ERROR(std::wstring(L"Creating a ") + cls + L" control in the Spoken Names window failed: " + Logger::Win32Error(GetLastError()));
 			else
 				SendMessageW(ctl, WM_SETFONT, (WPARAM)font, FALSE);
 			return ctl;
 		};
 		add(L"STATIC", kInstructions, SS_LEFT | SS_NOPREFIX, 0, IDC_SCENE_INSTRUCTIONS, UiFont());
-		add(L"STATIC", L"OBS scene", SS_NOPREFIX, 0, IDC_SCENE_HEADER_NAME, BoldFont());
+		add(L"STATIC", L"OBS scene / source", SS_NOPREFIX, 0, IDC_SCENE_HEADER_NAME, BoldFont());
 		add(L"STATIC", L"Spoken names (separate with commas)", SS_NOPREFIX, 0, IDC_SCENE_HEADER_SPOKEN, BoldFont());
 		g_panel = add(kPanelClassName, L"", WS_VSCROLL | WS_CLIPCHILDREN, WS_EX_CLIENTEDGE | WS_EX_CONTROLPARENT, IDC_SCENE_PANEL, UiFont());
 		add(L"BUTTON", L"&Refresh", WS_TABSTOP | BS_PUSHBUTTON, 0, IDC_SCENE_REFRESH, UiFont());
@@ -812,20 +1167,20 @@ namespace
 					DestroyWindow(hWnd);
 				return 0;
 			case IDCANCEL:
-				LOG_INFO(L"User chose Cancel in the Name Scenes window");
-				if (!HasChanges() || MessageBoxW(hWnd, L"Discard your changes to the spoken scene names?", kTitle,
+				LOG_INFO(L"User chose Cancel in the Spoken Names window");
+				if (!HasChanges() || MessageBoxW(hWnd, L"Discard your changes to the spoken names?", kTitle,
 												 MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES)
 				{
-					LOG_INFO(L"Name Scenes window closed without saving");
+					LOG_INFO(L"Spoken Names window closed without saving");
 					DestroyWindow(hWnd);
 				}
 				else
-					LOG_INFO(L"User kept editing the spoken scene names");
+					LOG_INFO(L"User kept editing the spoken names");
 				return 0;
 			case IDC_SCENE_REFRESH:
 				if (HIWORD(wParam) == BN_CLICKED)
 				{
-					LOG_INFO(L"User clicked Refresh in the Name Scenes window");
+					LOG_INFO(L"User clicked Refresh in the Spoken Names window");
 					g_retries = 0;
 					RequestScenes();
 				}
@@ -833,16 +1188,17 @@ namespace
 			}
 			break;
 		case WM_CLOSE:
-			LOG_INFO(L"User closed the Name Scenes window");
+			LOG_INFO(L"User closed the Spoken Names window");
 			if (ConfirmDiscard())
 				DestroyWindow(hWnd);
 			return 0;
 		case WM_DESTROY:
 			g_rows.clear();
 			g_scrollY = 0;
+			g_contentHeight = 0;
 			g_panel = nullptr;
 			g_wnd = nullptr;
-			LOG_INFO(L"Name Scenes window closed");
+			LOG_INFO(L"Spoken Names window closed");
 			return 0;
 		}
 		return DefWindowProcW(hWnd, msg, wParam, lParam);
@@ -863,7 +1219,7 @@ namespace
 		wc.lpszClassName = kClassName;
 		if (!RegisterClassExW(&wc))
 		{
-			LOG_ERROR(L"Registering the Name Scenes window class failed: " + Logger::Win32Error(GetLastError()));
+			LOG_ERROR(L"Registering the Spoken Names window class failed: " + Logger::Win32Error(GetLastError()));
 			return false;
 		}
 		WNDCLASSEXW pc = { sizeof(pc) };
@@ -874,7 +1230,7 @@ namespace
 		pc.lpszClassName = kPanelClassName;
 		if (!RegisterClassExW(&pc))
 		{
-			LOG_ERROR(L"Registering the Name Scenes panel class failed: " + Logger::Win32Error(GetLastError()));
+			LOG_ERROR(L"Registering the Spoken Names panel class failed: " + Logger::Win32Error(GetLastError()));
 			UnregisterClassW(kClassName, hi);
 			return false;
 		}
@@ -908,8 +1264,25 @@ std::wstring SceneForSpokenName(const std::wstring& spokenName)
 	for (const Entry& e : g_entries)
 		for (const std::wstring& name : e.spokenNames)
 			if (Normalize(name) == key)
-				return e.sceneName;
+				return e.name;
 	return {};
+}
+
+std::vector<std::wstring> SourceSpokenNames(const std::wstring& sourceName)
+{
+	EnsureLoaded();
+	std::wstring uuid;
+	for (const auto& [scene, sources] : g_sceneSources)
+		for (const Source& s : sources)
+			if (s.name == sourceName && !s.uuid.empty())
+			{
+				uuid = s.uuid;
+				break;
+			}
+	const int index = FindEntry(g_sourceEntries, Kind::Source, sourceName, uuid);
+	if (index >= 0)
+		return g_sourceEntries[index].spokenNames;
+	return { sourceName };
 }
 
 const std::vector<Scene>& Scenes()
@@ -925,14 +1298,42 @@ std::wstring NumbersInWords(const std::wstring& phrase)
 std::wstring Summary()
 {
 	EnsureLoaded();
-	if (g_entries.empty())
-		return L"None set; every scene uses its OBS name";
-	return std::to_wstring(g_entries.size()) + (g_entries.size() == 1 ? L" scene has" : L" scenes have") + L" spoken names";
+	const size_t scenes = g_entries.size(), sources = g_sourceEntries.size();
+	if (scenes == 0 && sources == 0)
+		return L"None set; every scene and source uses its OBS name";
+	std::wstring text;
+	if (scenes)
+		text = std::to_wstring(scenes) + (scenes == 1 ? L" scene" : L" scenes");
+	if (sources)
+		text += (text.empty() ? L"" : L" and ") + std::to_wstring(sources) + (sources == 1 ? L" source" : L" sources");
+	return text + (scenes + sources == 1 ? L" has" : L" have") + L" spoken names";
 }
 
 void SetSceneListRequester(std::function<bool()> request)
 {
 	g_requester = std::move(request);
+}
+
+void SetOnSourceNamesChanged(std::function<void()> changed)
+{
+	g_onSourceNamesChanged = std::move(changed);
+}
+
+void OnSceneSources(const std::map<std::wstring, std::vector<Source>>& sources)
+{
+	EnsureLoaded();
+	g_sceneSources = sources;
+	g_sourcesScanned = true;
+	const size_t count = SourceCount();
+	StatusWindow::SetValue(L"Scenes", L"OBS sources", std::to_wstring(count) + L" found in " + std::to_wstring(sources.size()) +
+						   (sources.size() == 1 ? L" scene" : L" scenes"), true);
+	if (g_onSourceNamesChanged)
+		g_onSourceNamesChanged();
+	if (g_wnd)
+	{
+		LOG_DEBUG(L"Showing " + std::to_wstring(count) + L" source(s) in the Spoken Names window");
+		BuildRows();
+	}
 }
 
 void OnSceneList(const std::vector<Scene>& scenes)
@@ -948,7 +1349,7 @@ void OnSceneList(const std::vector<Scene>& scenes)
 	PublishSceneFacts();
 	if (g_wnd)
 	{
-		LOG_DEBUG(L"Showing " + std::to_wstring(scenes.size()) + L" scene(s) in the Name Scenes window");
+		LOG_DEBUG(L"Showing " + std::to_wstring(scenes.size()) + L" scene(s) in the Spoken Names window");
 		BuildRows();
 	}
 }
@@ -997,6 +1398,7 @@ void OnConnectionChanged(bool connected)
 		}
 		g_scanning = false;
 		StatusWindow::SetValue(L"Scenes", L"OBS scenes", L"Unknown (not connected)");
+		StatusWindow::SetValue(L"Scenes", L"OBS sources", L"Unknown (not connected)");
 		UpdateStatus();
 	}
 }
@@ -1037,11 +1439,11 @@ void OpenWindow(HWND owner)
 	}
 	if (!RegisterClasses(owner))
 	{
-		MessageBoxW(owner, L"OBS-Talk could not open the Name Scenes window.", kTitle, MB_OK | MB_ICONERROR);
+		MessageBoxW(owner, L"OBS-Talk could not open the Spoken Names window.", kTitle, MB_OK | MB_ICONERROR);
 		return;
 	}
 	const DWORD style = WS_OVERLAPPEDWINDOW & ~WS_MAXIMIZEBOX;
-	RECT rc = { 0, 0, 640, 560 };
+	RECT rc = { 0, 0, 680, 640 };
 	AdjustWindowRect(&rc, style, FALSE);
 	RECT ro;
 	GetWindowRect(owner, &ro);
@@ -1049,11 +1451,11 @@ void OpenWindow(HWND owner)
 							   rc.right - rc.left, rc.bottom - rc.top, owner, nullptr, GetModuleHandleW(nullptr), nullptr);
 	if (!wnd)
 	{
-		LOG_ERROR(L"Creating the Name Scenes window failed: " + Logger::Win32Error(GetLastError()));
-		MessageBoxW(owner, L"OBS-Talk could not open the Name Scenes window.", kTitle, MB_OK | MB_ICONERROR);
+		LOG_ERROR(L"Creating the Spoken Names window failed: " + Logger::Win32Error(GetLastError()));
+		MessageBoxW(owner, L"OBS-Talk could not open the Spoken Names window.", kTitle, MB_OK | MB_ICONERROR);
 		return;
 	}
-	LOG_INFO(L"Name Scenes window opened");
+	LOG_INFO(L"Spoken Names window opened");
 	// Show the last scan right away (or the "not connected" message), then scan OBS again.
 	BuildRows();
 	ShowWindow(wnd, SW_SHOWNORMAL);

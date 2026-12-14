@@ -60,8 +60,9 @@ namespace
 OBS-Talk lets you control OBS Studio with your voice. Say **"OBS start recording"**, **"OBS go live"** or **"OBS switch to game"** and OBS-Talk tells OBS to do it, so your hands can stay on your game, instrument or keyboard.
 ## What you can do
 - Start, stop and toggle recording and streaming by voice. See [[Recording Commands]] and [[Streaming Commands]].
-- Switch OBS scenes by saying their names. See [[Scene Commands]] and [[Name Scenes]].
+- Switch OBS scenes by saying their names. See [[Scene Commands]] and [[Spoken Names]].
 - Mute and unmute the audio sources of the current scene by name, such as **"OBS mute mic"**. See [[Audio Commands]].
+- Enable (show) and disable (hide) the sources of the current scene by name, such as **"OBS hide camera"**. See [[Source Commands]].
 - Bring the OBS-Talk window to the front by saying **"OBS talk"**. See [[Window Commands]].
 - Add your own voice commands for almost anything OBS can do by editing simple rules. See [[Adding Your Own Voice Command]].
 - See a short confirmation on screen when a command works. See [[Command Toasts]].
@@ -110,6 +111,7 @@ Step-by-step guides for common jobs:
 - [[Streaming Hands-Free]]: go live and end the stream by voice.
 - [[Switching Scenes by Voice]]: give scenes names and switch between them.
 - [[Muting Audio by Voice]]: mute and unmute your microphone or any other audio source.
+- [[Showing and Hiding Sources by Voice]]: enable and disable a camera, overlay or any other source of the current scene.
 - [[Adding Your Own Voice Command]]: make OBS do something new when you say a phrase.
 - [[Changing What a Command Does]]: change, add or remove phrases and actions.
 - [[Testing Rules Without Speaking]]: try rules from the CLIPS Console.
@@ -121,8 +123,8 @@ Step-by-step guides for common jobs:
 1. Run the OBS-Talk installer and choose the options you want: a desktop shortcut, a Start menu shortcut and starting OBS-Talk when you sign in to Windows. See [[Installer]].
 2. If you can, close OBS before you start OBS-Talk the first time. OBS-Talk writes the OBS WebSocket settings first and then starts OBS, so OBS loads them.
 3. Wait for **Connected to OBS** in the status bar of the main window. If it asks you to close and reopen OBS, do that; OBS-Talk connects by itself. See [[Connection Messages]].
-4. Open **Settings > Microphone...**, choose your microphone, watch the **Input level** meter move as you speak and click **Save**. See [[Microphone]].
-5. Optional: open **Scenes > Name Scenes...** and give your scenes names that are easy to say. See [[Name Scenes]].
+4. The first time OBS-Talk starts, the **Microphone** window opens by itself (later, open it with **Settings > Microphone...**). Choose your microphone, watch the **Input level** meter move as you speak and click **Save**. See [[Microphone]].
+5. Optional: open **Scenes > Spoken Names...** and give your scenes and sources names that are easy to say. See [[Spoken Names]].
 6. Optional: turn on **View > Toast Successful Commands**. See [[Command Toasts]].
 7. Try it: say "OBS start recording", then "OBS stop recording".
 8. If nothing happens, open **View > Show Status** and look at **Last heard**. See [[OBS-Talk Does Not Hear Me]].
@@ -147,7 +149,7 @@ Step-by-step guides for common jobs:
 
 	{ 1, L"Switching Scenes by Voice", LR"HELP(
 1. Make sure OBS-Talk is connected to OBS. It reads the list of scenes from OBS as soon as it connects and again whenever you add, rename or remove scenes.
-2. Open **Scenes > Name Scenes...**. Each OBS scene is listed with a box for its spoken names.
+2. Open **Scenes > Spoken Names...**. Each OBS scene is listed with a box for its spoken names.
 3. Type the names you want to say, separated by commas, for example `opening scene, intro`. Leave a box empty to use the scene's own OBS name. Each spoken name can belong to only one scene.
 4. Click **Save**.
 5. Say **"OBS switch to"** followed by a spoken name, for example **"OBS switch to intro"**. Other starting words work too: "go to", "change to", "cut to", "show" and more. See [[Scene Commands]].
@@ -157,12 +159,21 @@ Step-by-step guides for common jobs:
 
 	{ 1, L"Muting Audio by Voice", LR"HELP(
 1. Make sure OBS-Talk is connected to OBS. It reads the audio sources of the scene OBS is showing as soon as it connects, and again whenever you switch scenes or add, remove or rename sources.
-2. Look at the names in the **Audio Mixer** of OBS. Those are the names you say, in lowercase without punctuation: "Mic/Aux" is "mic aux", "Desktop Audio" is "desktop audio". "Mic/Aux" can also be called "mic" or "microphone", and "Desktop Audio" "desktop" or "desktop sound".
+2. Look at the names in the **Audio Mixer** of OBS. Those are the names you say, in lowercase without punctuation: "Mic/Aux" is "mic aux", "Desktop Audio" is "desktop audio". "Mic/Aux" can also be called "mic" or "microphone", and "Desktop Audio" "desktop" or "desktop sound". To say other names, give the source spoken names in [[Spoken Names]].
 3. Say **"OBS mute"** and the name, for example **"OBS mute mic"**. The source is muted in OBS, and with toasts on **Muted: Mic/Aux** appears.
 4. Say **"OBS unmute"** and the name, for example **"OBS unmute mic"**, to hear it again.
 5. To see every source and phrase OBS-Talk is listening for right now, open [[Your Speech Commands Right Now]].
-> **Tip:** A source with a long or hard-to-say name is easier to use after renaming it in OBS (right-click it in the Audio Mixer and choose **Rename**). OBS-Talk picks up the new name at once.
+> **Tip:** A source with a long or hard-to-say name is easier to use with a short spoken name. Open **Scenes > Spoken Names...**, click the arrow next to a scene to show its sources, and type a name such as `voice` next to the source. It works as soon as you click **Save**.
 > **Note:** Only sources in the current scene (and the global audio devices from OBS **Settings > Audio**) can be muted by voice. Switch to the scene first. See [[Audio Commands]].
+)HELP", nullptr },
+
+	{ 1, L"Showing and Hiding Sources by Voice", LR"HELP(
+1. Make sure OBS-Talk is connected to OBS. It reads the sources of the scene OBS is showing as soon as it connects, and again whenever you switch scenes or add, remove or rename sources.
+2. Look at the names in the **Sources** list of OBS. Those are the names you say, in lowercase without punctuation: "Webcam" is "webcam", "Overlay (Top)" is "overlay top". To say other names, give the sources spoken names in [[Spoken Names]].
+3. Say **"OBS hide"** and the name, for example **"OBS hide webcam"**. The source is disabled (its eye icon in OBS is turned off), and with toasts on **Source Disabled** appears.
+4. Say **"OBS unhide"** or **"OBS enable"** and the name, for example **"OBS enable webcam"**, to show it again.
+5. To see every source and phrase OBS-Talk is listening for right now, open [[Your Speech Commands Right Now]].
+> **Note:** Only the sources of the current scene, including the sources inside its groups, can be enabled and disabled by voice. Switch to the scene first. See [[Source Commands]].
 )HELP", nullptr },
 	{ 1, L"Adding Your Own Voice Command", LR"HELP(
 This example adds **"OBS pause recording"** and **"OBS resume recording"**. The same steps work for anything obs-websocket can do: muting an input, starting the replay buffer, saving a replay and more.
@@ -267,6 +278,7 @@ Every command is the wake word **"OBS"** followed by a phrase, for example **"OB
 - [[Streaming Commands]]: start, stop and toggle streaming.
 - [[Scene Commands]]: switch to a scene by name.
 - [[Audio Commands]]: mute and unmute an audio source of the current scene by name.
+- [[Source Commands]]: enable (show) and disable (hide) a source of the current scene by name.
 - [[Window Commands]]: bring the OBS-Talk window to the front.
 - [[Your Speech Commands Right Now]]: every phrase your current rules listen for, read live from the rules engine.
 - [[Tips for Reliable Recognition]]: get better results.
@@ -379,7 +391,7 @@ Say **"OBS"**, a starting word, then a spoken scene name. For example, **"OBS sw
 - show, show scene
 ## Spoken scene names
 - By default each scene's spoken name is its OBS name in lowercase without punctuation: the scene "Game" is "game", and "Scene 2" is "scene 2".
-- Give scenes names that are easier to say, or several names, in [[Name Scenes]]. Once a scene has spoken names, its OBS name is no longer used for it.
+- Give scenes names that are easier to say, or several names, in [[Spoken Names]]. Once a scene has spoken names, its OBS name is no longer used for it.
 - Names with numbers also work with the number as a word: "scene 2" and "scene two".
 - OBS-Talk reads the scenes from OBS when it connects and again whenever you add, rename or remove scenes or switch scene collections.
 ## Messages
@@ -396,10 +408,11 @@ Say **"OBS"**, a mute or unmute word, then the name of an audio source. For exam
 - The global audio devices from OBS **Settings > Audio** (such as Desktop Audio and Mic/Aux), which are heard in every scene.
 - OBS-Talk reads them when it connects and again whenever you switch scenes, or add, remove or rename sources. A source in another scene cannot be muted by voice until you switch to that scene.
 ## Spoken source names
-- A source's spoken name is its OBS name in lowercase without punctuation: "Mic/Aux" is "mic aux", "Game Capture" is "game capture".
+- A source's spoken names are the ones you give it in [[Spoken Names]] (click the arrow next to a scene to see its sources). Once a source has spoken names, its OBS name is no longer used for it.
+- A source without spoken names is called by its OBS name in lowercase without punctuation: "Mic/Aux" is "mic aux", "Game Capture" is "game capture".
 - Names with numbers also work with the number as a word: "mic 2" and "mic two".
-- "Mic/Aux" can also be called "mic" or "microphone", and "Desktop Audio" "desktop" or "desktop sound", unless another source already has that name.
-- To use an easier name, rename the source in OBS (right-click it in the Audio Mixer and choose **Rename**).
+- "Mic/Aux" can also be called "mic" or "microphone", and "Desktop Audio" "desktop" or "desktop sound", while they have no spoken names of their own and unless another source already has that name.
+- The global audio devices (such as Desktop Audio) are not in any scene, so they are not listed in Spoken Names; rename them in OBS to say another name.
 ## Mute (NAME is a spoken source name)
 - mute NAME, mute the NAME
 - mute NAME audio, mute the NAME audio
@@ -425,6 +438,41 @@ Say **"OBS"**, a mute or unmute word, then the name of an audio source. For exam
 - When two sources have the same spoken name, the first one listed in **Audio > Sources** gets it.
 - With toasts on, **Muted: Mic/Aux** or **Unmuted: Mic/Aux** appears once OBS reports the change. See [[Command Toasts]].
 > **Tip:** [[Your Speech Commands Right Now]] lists every audio source and spoken name OBS-Talk is listening for at the moment.
+)HELP", nullptr },
+
+	{ 1, L"Source Commands", LR"HELP(
+Say **"OBS"**, an enable or disable word, then the name of a source. For example, **"OBS hide camera"** disables (hides) the source "Camera" and **"OBS enable camera"** enables (shows) it again, just like clicking its eye icon in the OBS **Sources** list (request `SetSceneItemEnabled`).
+## Which sources
+- The sources and groups of the scene OBS is showing (the program scene), and the sources inside its groups. These are the sources listed under that scene in [[Spoken Names]].
+- Scenes placed inside the scene are not included; enable or disable their sources by switching to them.
+- OBS-Talk reads them when it connects and again whenever you switch scenes, or add, remove or rename sources. A source in another scene cannot be enabled or disabled by voice until you switch to that scene.
+- If the same source is in the scene more than once (for example, also inside one of its groups), every copy is enabled or disabled.
+## Spoken source names
+- A source's spoken names are the ones you give it in [[Spoken Names]] (click the arrow next to a scene to see its sources). Once a source has spoken names, its OBS name is no longer used for it.
+- A source without spoken names is called by its OBS name in lowercase without punctuation: "Game Capture" is "game capture".
+- Names with numbers also work with the number as a word: "camera 2" and "camera two".
+## Enable (NAME is a spoken source name)
+- enable NAME, enable the NAME
+- enable NAME source, enable the NAME source
+- unhide NAME, unhide the NAME
+- un hide NAME, un hide the NAME (how Windows often writes "un-hide")
+- make NAME visible, make the NAME visible
+## Disable
+- disable NAME, disable the NAME
+- disable NAME source, disable the NAME source
+- hide NAME, hide the NAME
+- make NAME invisible, make the NAME invisible
+## Messages
+- "Enabling Camera", "Disabling Camera": the request was sent.
+- "Camera is already enabled", "Camera is already disabled": nothing was sent, because the source is already that way.
+- "Cannot enable Camera: not connected to OBS".
+- "No source in the current scene matches "hide banjo"": the words after enable, disable, unhide or hide are not the spoken name of a source in the current scene. Check the name in the OBS Sources list and the **Sources > In current scene** row of the [[Status Window]].
+## Notes
+- "Show" is not an enable word, because "show" switches scenes (see [[Scene Commands]]). "Turn on" and "turn off" are not used either, because they mute and unmute audio (see [[Audio Commands]]).
+- If a source's spoken name is also a phrase of another command, the other command wins. Give the source another spoken name.
+- When two sources have the same spoken name, the first one listed in **Sources > In current scene** gets it.
+- With toasts on, **Source Enabled** or **Source Disabled** appears once OBS reports the change. See [[Command Toasts]].
+> **Tip:** [[Your Speech Commands Right Now]] lists every source and spoken name OBS-Talk is listening for at the moment.
 )HELP", nullptr },
 
 	{ 1, L"Window Commands", LR"HELP(
@@ -462,11 +510,11 @@ Restores the OBS-Talk [[Main Window]] if it is minimized, brings it in front of 
 ## Notes
 - Windows sometimes does not let a program in the background take over the screen. When that happens, the OBS-Talk button on the taskbar flashes instead; click it to open the window. The [[Status Window]] shows what happened in its Activity list (source **Window**).
 - The window does not stay on top: it is brought forward once, like clicking it.
-- If a scene's spoken name is one of these words (for example a scene named "window"), saying "OBS show window" runs this command, not the scene switch. Give that scene another name in [[Name Scenes]].
+- If a scene's spoken name is one of these words (for example a scene named "window"), saying "OBS show window" runs this command, not the scene switch. Give that scene another name in [[Spoken Names]].
 )HELP", nullptr },
 
 	{ 1, L"Your Speech Commands Right Now", LR"HELP(
-This list is read from the running rules engine each time you open this topic, so it includes your own commands, the spoken names of your scenes and the audio sources of the current scene. Say **"OBS"** first.
+This list is read from the running rules engine each time you open this topic, so it includes your own commands, the spoken names of your scenes and the audio sources and other sources of the current scene. Say **"OBS"** first.
 )HELP", &LiveCommandList },
 
 	{ 1, L"Tips for Reliable Recognition", LR"HELP(
@@ -486,7 +534,7 @@ OBS-Talk is one main window with a few more windows you open from its menus:
 - [[Main Window]]: the version, the connection and the recording state.
 - [[Menu Reference]]: every menu command.
 - [[Microphone]]: choose the microphone OBS-Talk listens to and its [[Noise Reduction]].
-- [[Name Scenes]]: the names you say to switch scenes.
+- [[Spoken Names]]: the names you say to switch scenes, mute sources and enable or disable sources.
 - [[Status Window]]: everything OBS-Talk hears, decides and sends, live.
 - [[Command Toasts]]: the on-screen confirmations.
 - [[CLIPS Rules Window]] and [[CLIPS Console]]: view, change and test the rules.
@@ -510,9 +558,9 @@ See [[Menu Reference]] for the menus.
 ## Settings
 - **Microphone...** chooses the microphone OBS-Talk listens to and its noise reduction. See [[Microphone]] and [[Noise Reduction]].
 - **CLIPS Rules...** opens the [[CLIPS Rules Window]], where you view and change the rules behind the speech commands.
-- **Exit** closes OBS-Talk. If the CLIPS Rules window or Name Scenes has unsaved changes, it asks whether to save them first.
+- **Exit** closes OBS-Talk. If the CLIPS Rules window or Spoken Names has unsaved changes, it asks whether to save them first.
 ## Scenes
-- **Name Scenes...** sets the names you say to switch to each OBS scene. See [[Name Scenes]].
+- **Spoken Names...** sets the names you say for each OBS scene and for the sources in it. See [[Spoken Names]].
 ## View
 - **Show Status** shows or hides the [[Status Window]]. A check mark means it is shown.
 - **Toast Successful Commands** turns the on-screen confirmations on or off. A check mark means they are on. See [[Command Toasts]].
@@ -524,7 +572,7 @@ See [[Menu Reference]] for the menus.
 )HELP", nullptr },
 
 	{ 1, L"Microphone", LR"HELP(
-Open it with **Settings > Microphone...**.
+Open it with **Settings > Microphone...**. Until you click **Save** here once, it also opens by itself every time OBS-Talk starts, and OBS-Talk listens to the **Default Windows recording device**.
 - The list shows **Default Windows recording device** and every microphone in Windows. The default follows whatever Windows uses as the default recording device (**Windows Settings > System > Sound > Input**).
 - **Noise reduction** chooses how OBS-Talk removes background noise before speech recognition hears it, or **Off**. The box below it explains the selected choice, with its advantages (+) and disadvantages (-), and which one to try first. See [[Noise Reduction]].
 - **Strength** (Light, Medium, Strong) is only available for RNNoise and SpeexDSP. Stronger removes more noise but can also remove soft words.
@@ -592,16 +640,23 @@ If the selected noise reduction cannot start, OBS-Talk listens to the microphone
 > **Tip:** No noise reduction removes other people talking or voices from speakers well. Headphones and a microphone close to your mouth help most. See [[Tips for Reliable Recognition]].
 )HELP", nullptr },
 
-	{ 1, L"Name Scenes", LR"HELP(
-Open it with **Scenes > Name Scenes...**. It lists the scenes in OBS, with a box for the names you say to switch to each one. OBS-Talk must be connected to OBS to list the scenes.
+	{ 1, L"Spoken Names", LR"HELP(
+Open it with **Scenes > Spoken Names...**. It lists the scenes in OBS as a tree, with a box for the names you say for each scene and for each source in it. OBS-Talk must be connected to OBS to list them.
+## Scenes and their sources
+- Each scene has an arrow next to it. Click the arrow (or double-click the scene's name) to show its sources below it; click again to hide them. With the keyboard, Tab to the arrow and press Space.
+- Each source has its own box, indented under its scene. A group is shown as "Name (group)" with its sources indented below it. Scenes placed inside another scene are not repeated as sources.
+- A source in several scenes has the same spoken names everywhere: typing in one of its boxes changes the others too.
+- Scene names are used to switch scenes ("OBS switch to intro"). Source names are used to mute and unmute audio ("OBS mute voice") and to enable and disable sources ("OBS hide camera"). See [[Scene Commands]], [[Audio Commands]] and [[Source Commands]].
+
+## Typing names
 - Type one or more **Spoken names (separate with commas)**, for example `game, gameplay`.
 - Use short, plain words that are easy to say and sound different from each other.
-- Each name can belong to only one scene. **Save** tells you about a name used twice so you can change it.
-- Leave the box empty to use the scene's OBS name.
-- Click **Refresh** after you add or rename scenes in OBS while the window is open.
+- A name can belong to only one scene and to only one source (a scene and a source may share one). **Save** tells you about a name used twice so you can change it, and shows the box.
+- Leave a box empty to use the OBS name.
+- Click **Refresh** after you add or rename scenes or sources in OBS while the window is open. The list also updates by itself when OBS reports a change.
 - Click **Save** to keep the changes. They work at once. Closing the window with unsaved changes asks whether to save them.
-Names stay with their scene even if you rename the scene in OBS. Names of scenes that are not in OBS right now (for example, in another scene collection) are kept for when the scene comes back.
-To use a name, say **"OBS switch to"** and the name. See [[Scene Commands]] and [[Switching Scenes by Voice]].
+Names stay with their scene or source even if you rename it in OBS. Names of scenes and sources that are not in OBS right now (for example, in another scene collection) are kept for when they come back.
+See also [[Switching Scenes by Voice]], [[Muting Audio by Voice]] and [[Showing and Hiding Sources by Voice]].
 )HELP", nullptr },
 
 	{ 1, L"Status Window", LR"HELP(
@@ -619,9 +674,13 @@ Open it with **View > Show Status**. It stays on top of other windows, so you ca
 - **Last command**: the last phrase passed to the rules.
 ## Scenes
 - **OBS scenes**, **Current scene**, **Spoken names**, **Switch by name**: the scenes read from OBS and the names you can say.
+- **OBS sources**: how many sources were found in the scenes, as listed in [[Spoken Names]].
 ## Audio
 - **Sources**: the audio sources of the current scene and the global audio devices, with "(muted)" after the muted ones. See [[Audio Commands]].
 - **Mute by name**: how many spoken source names the mute and unmute commands listen for.
+## Sources
+- **In current scene**: the sources of the current scene and of its groups, with "(disabled)" after the disabled ones. See [[Source Commands]].
+- **Enable by name**: how many spoken source names the enable and disable commands listen for.
 ## Toast
 - **Command toasts**, **Last toast**: whether toasts are on and the last one shown.
 ## CLIPS
@@ -633,7 +692,7 @@ Open it with **View > Show Status**. It stays on top of other windows, so you ca
 )HELP", nullptr },
 
 	{ 1, L"Command Toasts", LR"HELP(
-A toast is a short confirmation in the middle of the screen, such as **Recording Started**, **Stream Stopped**, **Scene: Game** or **Muted: Mic/Aux**, with a short sound. Turn toasts on or off with **View > Toast Successful Commands**.
+A toast is a short confirmation in the middle of the screen, such as **Recording Started**, **Stream Stopped**, **Scene: Game**, **Muted: Mic/Aux** or **Source Disabled**, with a short sound. Turn toasts on or off with **View > Toast Successful Commands**.
 - A toast appears only after OBS reports that a request from the rules worked, so it confirms the command really happened.
 - It disappears after about two seconds. Click it to close it sooner.
 - Requests without their own text show the request name in words, for example **Pause Record**.
@@ -761,9 +820,11 @@ See [[Facts and Functions Reference]] for what OBS-Talk provides, and the CLIPS 
 - `(obs-recording on)` or `(obs-recording off)`: the recording state. Absent while not connected.
 - `(obs-streaming on)` or `(obs-streaming off)`: the streaming state. Absent while not connected.
 - `(obs-current-scene "Scene")`: the scene OBS is showing. Absent while not connected.
-- `(obs-scene "Scene" "spoken name")`: one fact for each spoken name of each scene (see [[Name Scenes]]), written like speech-heard.
-- `(obs-audio-source "Source" "spoken name")`: one fact for each spoken name of each audio source in the current scene and each global audio device (see [[Audio Commands]]). Absent while not connected.
+- `(obs-scene "Scene" "spoken name")`: one fact for each spoken name of each scene (see [[Spoken Names]]), written like speech-heard.
+- `(obs-audio-source "Source" "spoken name")`: one fact for each spoken name of each audio source in the current scene and each global audio device (see [[Audio Commands]] and [[Spoken Names]]). Absent while not connected.
 - `(obs-audio-mute "Source" on)` or `(obs-audio-mute "Source" off)`: whether that audio source is muted. Absent while not connected.
+- `(obs-scene-item "Scene or group" 3 "Source" on)`: one fact for each source and group in the current scene and each source in its groups, with the scene (or group) it is in, its scene item id and whether it is enabled (`on`) or disabled (`off`). Absent while not connected.
+- `(obs-scene-source "Source" "spoken name")`: one fact for each spoken name of each of those sources (see [[Source Commands]] and [[Spoken Names]]). Absent while not connected.
 ## Facts and templates in the default rules
 - `(speech-command (phrase "words") (command name))`: the phrase table. The recognizer listens for every phrase.
 - `(command name)`: added by `speech-to-command` when a phrase is heard. The rule for that command must retract it; otherwise `command-not-handled` removes it and prints "No rule handles the command name".
@@ -773,6 +834,9 @@ See [[Facts and Functions Reference]] for what OBS-Talk provides, and the CLIPS 
 - `(audio-mute-wording mute "turn off the" "audio")`: the words said before and after an audio source's spoken name to mute (or `unmute`) it; `""` for none.
 - `(audio-mute-phrase (phrase "mute mic") (source "Mic/Aux") (action mute))`: made by `make-audio-mute-phrases` for every wording and spoken source name, and listened for by the recognizer.
 - `(mute-audio "Source")`, `(unmute-audio "Source")`: assert one to mute or unmute that OBS audio source.
+- `(source-enable-wording disable "hide the" "")`: the words said before and after a source's spoken name to disable (or `enable`) it; `""` for none.
+- `(source-enable-phrase (phrase "hide camera") (source "Camera") (action disable))`: made by `make-source-enable-phrases` for every wording and spoken source name, and listened for by the recognizer.
+- `(enable-source "Source")`, `(disable-source "Source")`: assert one to enable (show) or disable (hide) that source in the current scene.
 ## Functions
 - `(obs-request "RequestType")` sends an obs-websocket request, such as `"StartRecord"`. Returns TRUE when it was sent and FALSE when OBS is not connected.
 - `(obs-request "RequestType" "json")` sends a request with data, written as a JSON string. For example:
@@ -788,11 +852,13 @@ The requests and their data are listed in the obs-websocket protocol: https://gi
 - Streaming: `start-streaming`, `start-streaming-already-on`, `stop-streaming`, `stop-streaming-already-off`, `toggle-streaming`.
 - Scenes: `make-scene-switch-phrases`, `speech-to-scene-switch`, `switch-scene`, `switch-scene-already-current`.
 - Audio: `make-audio-mute-phrases`, `speech-to-audio-mute`, `speech-to-audio-unmute`, `audio-mute-source-not-found`, `mute-audio`, `mute-audio-already-muted`, `unmute-audio`, `unmute-audio-already-unmuted` (wordings in the deffacts `audio-mute-wordings`, function `audio-mute-phrase-text`).
+- Sources: `make-source-enable-phrases`, `speech-to-source-enable`, `speech-to-source-disable`, `source-enable-source-not-found`, `enable-source-item`, `enable-source`, `enable-source-already-enabled`, `enable-source-not-in-scene`, `disable-source-item`, `disable-source`, `disable-source-already-disabled`, `disable-source-not-in-scene` (wordings in the deffacts `source-enable-wordings`).
+
 - Window: `talk` (phrases in the deffacts `window-speech-commands`).
 )HELP", nullptr },
 
 	{ 1, L"Default Rules and Updates", LR"HELP(
-The default rules are the built-in commands: the phrase tables and the rules for recording, streaming, scenes, audio and the window. They live in your rules file like your own rules, so you can change them.
+The default rules are the built-in commands: the phrase tables and the rules for recording, streaming, scenes, audio, sources and the window. They live in your rules file like your own rules, so you can change them.
 ## When OBS-Talk is updated
 - When a new version brings changed default rules, OBS-Talk merges them into your rules file the next time it starts. It adds only constructs whose **name** is not in your file yet, so your own rules and your changes to default rules are kept.
 - If your rules file has an error at that moment, the merge waits until the file loads again.
@@ -909,8 +975,10 @@ Still stuck? See [[Sending Your Log for Support]].
 	{ 1, L"A Command Is Heard but Nothing Happens", LR"HELP(
 Look at the Activity list in the [[Status Window]] or the live view of the [[CLIPS Rules Window]] right after you speak:
 - **Cannot ... not connected to OBS**: OBS-Talk is not connected. See [[Cannot Connect to OBS]].
-- **OBS is already recording**, **OBS is not streaming**, **OBS is already showing scene ...**, **... is already muted**, **... is not muted**: OBS is already in that state, so nothing was sent.
+- **OBS is already recording**, **OBS is not streaming**, **OBS is already showing scene ...**, **... is already muted**, **... is not muted**, **... is already enabled**, **... is already disabled**: OBS is already in that state, so nothing was sent.
 - **No audio source in the current scene matches ...**: the name after mute or unmute is not an audio source of the scene OBS is showing. See [[Audio Commands]].
+- **No source in the current scene matches ...**, **Cannot enable ...: it is not a source in the current scene**: the name after enable, disable, unhide or hide is not a source of the scene OBS is showing. See [[Source Commands]].
+
 - **No rule handles the command ...**: the phrase exists but no rule acts on its command. Check the rule's name and the command name in the phrase (see [[Adding Your Own Voice Command]]).
 - No **Speech command** line at all: the phrase did not match. Compare **Speech > Last heard** with [[Your Speech Commands Right Now]].
 - The request was sent, but **OBS > Last error** shows an error: OBS refused the request, for example because there is no stream key or the scene no longer exists. The error says why.
@@ -1116,9 +1184,9 @@ Inside a line: `**bold**`, a pair of backquotes for code, `[[Topic Title]]` or `
 		const bool scenesOk = QueryRows(
 			L"(do-for-all-facts ((?f obs-scene)) TRUE (printout t \"@@\" (nth$ 2 ?f:implied) \"|\" (nth$ 1 ?f:implied) crlf))", scenes);
 		if (!prefixesOk || !scenesOk || prefixes.empty())
-			m += L"> The scene phrases cannot be listed: the rules have no scene-switch prefixes or no scenes have been read from OBS yet. Connect to OBS, and see [[Name Scenes]] and [[Default Rules and Updates]].\n";
+			m += L"> The scene phrases cannot be listed: the rules have no scene-switch prefixes or no scenes have been read from OBS yet. Connect to OBS, and see [[Spoken Names]] and [[Default Rules and Updates]].\n";
 		else if (scenes.empty())
-			m += L"> No scenes are known yet. OBS-Talk reads them from OBS when it connects. See [[Name Scenes]].\n";
+			m += L"> No scenes are known yet. OBS-Talk reads them from OBS when it connects. See [[Spoken Names]].\n";
 		else
 		{
 			std::vector<std::wstring> words;
@@ -1155,6 +1223,32 @@ Inside a line: `**bold**`, a pair of backquotes for code, `[[Topic Title]]` or `
 			{
 				const bool isMuted = std::any_of(muted.begin(), muted.end(), [&](const auto& row) { return row.first == source; });
 				m += L"- Source **" + Escape(source) + L"**" + (isMuted ? L" (muted)" : L"") + L": " + QuotedList(names) + L"\n";
+			}
+		}
+
+		m += L"## Sources to enable and disable\n";
+		Rows enableWordings, sceneSources, disabled;
+		const bool enableWordingsOk = QueryRows(
+			L"(do-for-all-facts ((?f source-enable-wording)) TRUE (printout t \"@@\" (nth$ 1 ?f:implied) \"|\" "
+			L"(nth$ 2 ?f:implied) \" NAME\" (if (eq (nth$ 3 ?f:implied) \"\") then \"\" else (str-cat \" \" (nth$ 3 ?f:implied))) crlf))",
+			enableWordings);
+		const bool sceneSourcesOk = QueryRows(
+			L"(do-for-all-facts ((?f obs-scene-source)) TRUE (printout t \"@@\" (nth$ 1 ?f:implied) \"|\" (nth$ 2 ?f:implied) crlf))", sceneSources);
+		QueryRows(L"(do-for-all-facts ((?f obs-scene-item)) (eq (nth$ 4 ?f:implied) off) (printout t \"@@\" (nth$ 3 ?f:implied) crlf))", disabled);
+		if (!enableWordingsOk || !sceneSourcesOk || enableWordings.empty())
+			m += L"> The source phrases cannot be listed: the rules have no source-enable wordings. See [[Source Commands]] and [[Default Rules and Updates]].\n";
+		else if (sceneSources.empty())
+			m += L"> No sources are known. OBS-Talk reads the sources of the current scene from OBS when it is connected. See [[Source Commands]].\n";
+		else
+		{
+			m += L"Say a wording with NAME replaced by a spoken source name, for example \"" +
+				Escape(enableWordings.front().second.substr(0, enableWordings.front().second.find(L"NAME"))) + Escape(sceneSources.front().second) + L"\".\n";
+			for (const auto& [action, forms] : Group(enableWordings))
+				m += L"- **" + Escape(action) + L"**: " + QuotedList(forms) + L"\n";
+			for (const auto& [source, names] : Group(sceneSources))
+			{
+				const bool isDisabled = std::any_of(disabled.begin(), disabled.end(), [&](const auto& row) { return row.first == source; });
+				m += L"- Source **" + Escape(source) + L"**" + (isDisabled ? L" (disabled)" : L"") + L": " + QuotedList(names) + L"\n";
 			}
 		}
 
@@ -2031,7 +2125,7 @@ std::wstring TopicForWindow(HWND hwnd)
 		{ L"ObsTalkClipsRules", L"CLIPS Rules Window" },
 		{ L"ObsTalkClipsReport", L"CLIPS Rules Window" },
 		{ L"ObsTalkStatus", L"Status Window" },
-		{ L"ObsTalkSceneNames", L"Name Scenes" },
+		{ L"ObsTalkSceneNames", L"Spoken Names" },
 		{ L"ObsTalkMicrophone", L"Microphone" },
 		{ L"OBSTALK", L"Main Window" },   // the main window (IDC_OBSTALK in OBS-Talk.rc)
 	};
