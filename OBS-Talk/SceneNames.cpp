@@ -917,6 +917,11 @@ const std::vector<Scene>& Scenes()
 	return g_scenes;
 }
 
+std::wstring NumbersInWords(const std::wstring& phrase)
+{
+	return WithNumberWords(phrase);
+}
+
 std::wstring Summary()
 {
 	EnsureLoaded();

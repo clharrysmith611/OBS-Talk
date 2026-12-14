@@ -26,6 +26,8 @@ namespace SceneNames
 	const std::vector<Scene>& Scenes();
 	// Short summary for the Status window, e.g. "2 scene(s) have spoken names".
 	std::wstring Summary();
+	// A normalized phrase with its numbers from 0 to 99 in words, as the recognizer writes them: "mic 2" -> "mic two".
+	std::wstring NumbersInWords(const std::wstring& phrase);
 
 	// Sends the GetSceneList request to OBS; returns false when not connected.
 	void SetSceneListRequester(std::function<bool()> request);

@@ -34,9 +34,19 @@ namespace
 	constexpr int RpcVersion = 1;
 	constexpr int EventSubscriptionConfig = 1 << 1;   // CurrentSceneCollectionChanged, ...
 	constexpr int EventSubscriptionScenes = 1 << 2;   // CurrentProgramSceneChanged, SceneCreated, SceneRemoved, ...
+	constexpr int EventSubscriptionInputs = 1 << 3;   // InputMuteStateChanged, InputCreated, InputRemoved, InputNameChanged, ...
 	constexpr int EventSubscriptionOutputs = 1 << 6;  // RecordStateChanged, StreamStateChanged, ...
+	constexpr int EventSubscriptionSceneItems = 1 << 7;  // SceneItemCreated, SceneItemRemoved, ...
 
 	constexpr USHORT CloseCodeAuthenticationFailed = 4009;
+
+	// The string member 'key' of a JSON object, or "" when it is missing or not a string.
+	std::string StringMember(const json& object, const char* key)
+	{
+		if (!object.is_object()) return {};
+		const auto it = object.find(key);
+		return it != object.end() && it->is_string() ? it->get<std::string>() : std::string();
+	}
 
 	std::wstring Utf8ToWide(const std::string& s)
 	{
@@ -179,6 +189,14 @@ bool ObsWebSocket::SendRequest(const std::string& requestType, const json& reque
 void ObsWebSocket::Run(std::wstring host, INTERNET_PORT port, std::string password)
 {
 	LOG_DEBUG(L"WebSocket worker thread started");
+	m_audioRequests.clear();
+	m_audioPending = 0;
+	m_audioScanDone = false;
+	m_audioScene.clear();
+	m_audioScenesSeen.clear();
+	m_audioInputsSeen.clear();
+	m_audioOrder.clear();
+	m_audioMuted.clear();
 	ReportState(ConnectionState::Connecting, L"Connecting to " + host + L":" + std::to_wstring(port) + L"...");
 
 	std::wstring error;
@@ -342,7 +360,8 @@ void ObsWebSocket::HandleMessage(const json& msg, const std::string& password)
 			LOG_WARN(L"OBS requires a password but none is set");
 		json identify = {
 			{ "rpcVersion", RpcVersion },
-			{ "eventSubscriptions", EventSubscriptionConfig | EventSubscriptionScenes | EventSubscriptionOutputs },
+			{ "eventSubscriptions", EventSubscriptionConfig | EventSubscriptionScenes | EventSubscriptionInputs |
+									 EventSubscriptionOutputs | EventSubscriptionSceneItems },
 		};
 		if (d.contains("authentication"))
 		{
@@ -390,6 +409,43 @@ void ObsWebSocket::HandleMessage(const json& msg, const std::string& password)
 			LOG_INFO("Current program scene changed to \"" + scene + "\"");
 			if (OnCurrentSceneChanged)
 				OnCurrentSceneChanged(Utf8ToWide(scene));
+			StartAudioScan(scene, "the program scene changed");
+		}
+		else if (eventType == "InputMuteStateChanged")
+		{
+			const json data = d.value("eventData", json::object());
+			const std::string input = StringMember(data, "inputName");
+			const bool muted = data.contains("inputMuted") && data["inputMuted"].is_boolean() && data["inputMuted"].get<bool>();
+			LOG_INFO("Input \"" + input + "\" " + (muted ? "muted" : "unmuted"));
+			auto it = m_audioMuted.find(input);
+			if (it != m_audioMuted.end() && it->second.first != muted)
+			{
+				it->second.first = muted;
+				PublishAudioSources();
+			}
+		}
+		else if (eventType == "SceneItemCreated" || eventType == "SceneItemRemoved")
+		{
+			// A source was added to or removed from the current scene, or a scene or group inside it.
+			const std::string scene = StringMember(d.value("eventData", json::object()), "sceneName");
+			if (m_audioScenesSeen.count(scene))
+				StartAudioScan(m_audioScene, "a source was added or removed");
+			else
+				LOG_DEBUG("OBS event " + eventType + " in scene \"" + scene + "\"");
+		}
+		else if (eventType == "InputCreated" || eventType == "InputRemoved" || eventType == "InputNameChanged")
+		{
+			// A new input may be a global audio device (OBS Settings > Audio), which is in no scene.
+			const json data = d.value("eventData", json::object());
+			const std::string input = StringMember(data, eventType == "InputNameChanged" ? "oldInputName" : "inputName");
+			if (!m_audioScene.empty() && (eventType == "InputCreated" || m_audioInputsSeen.count(input)))
+				StartAudioScan(m_audioScene, "an input was created, removed or renamed");
+			else
+				LOG_DEBUG("OBS event " + eventType + " for input \"" + input + "\"");
+		}
+		else if (eventType == "InputVolumeChanged")
+		{
+			// Sent many times a second while a volume slider is dragged; not logged.
 		}
 		else if (eventType == "SceneCreated" || eventType == "SceneRemoved" || eventType == "SceneNameChanged" ||
 				 eventType == "SceneListChanged" || eventType == "CurrentSceneCollectionChanged")
@@ -409,6 +465,9 @@ void ObsWebSocket::HandleMessage(const json& msg, const std::string& password)
 		const std::string requestType = d.value("requestType", "");
 		const json status = d.value("requestStatus", json::object());
 		const json data = d.value("responseData", json::object());
+
+		if (HandleAudioScanResponse(StringMember(d, "requestId"), status.value("result", false), data))
+			break;
 
 		if (!status.value("result", false))
 		{
@@ -473,6 +532,8 @@ void ObsWebSocket::HandleMessage(const json& msg, const std::string& password)
 				OnSceneList(list);
 			if (current.is_string() && OnCurrentSceneChanged)
 				OnCurrentSceneChanged(Utf8ToWide(current.get<std::string>()));
+			if (current.is_string())
+				StartAudioScan(current.get<std::string>(), "the scene list was read");
 		}
 		else
 			LOG_DEBUG("Request " + requestType + " (id " + d.value("requestId", std::string("?")) + ") succeeded");
@@ -530,4 +591,132 @@ void ObsWebSocket::ReportState(ConnectionState state, const std::wstring& messag
 	}
 	if (OnConnectionChanged)
 		OnConnectionChanged(state, message);
+}
+
+// Finds the inputs with audio in a scene: GetSceneItemList for the scene and for every nested scene,
+// GetGroupSceneItemList for every group, GetSpecialInputs for the global audio devices, then GetInputMute for every
+// input (it fails for inputs without audio). OnAudioSources is called when every response has arrived.
+void ObsWebSocket::StartAudioScan(const std::string& sceneName, const char* reason)
+{
+	if (sceneName.empty()) return;
+	++m_audioScan;
+	m_audioPending = 0;
+	m_audioScanDone = false;
+	m_audioScene = sceneName;
+	m_audioScenesSeen = { sceneName };
+	m_audioInputsSeen.clear();
+	m_audioOrder.clear();
+	m_audioMuted.clear();
+	LOG_INFO("Scanning the audio sources of scene \"" + sceneName + "\" (" + reason + ")");
+	SendAudioScanRequest("GetSceneItemList", json{ { "sceneName", sceneName } }, sceneName, false);
+	SendAudioScanRequest("GetSpecialInputs", nullptr, "", true);
+	if (m_audioPending == 0)
+		LOG_WARN("Could not scan the audio sources of scene \"" + sceneName + "\": no request was sent");
+}
+
+void ObsWebSocket::SendAudioScanRequest(const std::string& requestType, const json& requestData, const std::string& name, bool global)
+{
+	std::string requestId;
+	if (!SendRequest(requestType, requestData, &requestId))
+		return;
+	m_audioRequests[requestId] = AudioScanRequest{ requestType, name, global, m_audioScan };
+	++m_audioPending;
+}
+
+bool ObsWebSocket::HandleAudioScanResponse(const std::string& requestId, bool succeeded, const json& data)
+{
+	const auto it = m_audioRequests.find(requestId);
+	if (it == m_audioRequests.end())
+		return false;
+	const AudioScanRequest request = it->second;
+	m_audioRequests.erase(it);
+	if (request.scan != m_audioScan)
+	{
+		LOG_DEBUG("Dropped the " + request.requestType + " response of an older audio scan");
+		return true;
+	}
+
+	if (request.requestType == "GetInputMute")
+	{
+		if (succeeded)
+		{
+			const bool muted = data.contains("inputMuted") && data["inputMuted"].is_boolean() && data["inputMuted"].get<bool>();
+			m_audioOrder.push_back(request.name);
+			m_audioMuted[request.name] = { muted, request.global };
+		}
+		else
+			LOG_DEBUG("Input \"" + request.name + "\" has no audio");
+	}
+	else if (!succeeded)
+		LOG_WARN(request.requestType + (request.name.empty() ? std::string() : " for \"" + request.name + "\"") +
+				 " failed while scanning the audio sources");
+	else if (request.requestType == "GetSpecialInputs")
+	{
+		for (const char* key : { "desktop1", "desktop2", "mic1", "mic2", "mic3", "mic4" })
+		{
+			const std::string input = StringMember(data, key);
+			if (!input.empty() && m_audioInputsSeen.insert(input).second)
+				SendAudioScanRequest("GetInputMute", json{ { "inputName", input } }, input, true);
+		}
+	}
+	else
+		HandleAudioScanItems(data);
+
+	if (--m_audioPending <= 0)
+	{
+		m_audioPending = 0;
+		m_audioScanDone = true;
+		PublishAudioSources();
+	}
+	return true;
+}
+
+// A GetSceneItemList or GetGroupSceneItemList response: looks into nested scenes and groups, and asks every input
+// whether it is muted.
+void ObsWebSocket::HandleAudioScanItems(const json& data)
+{
+	const json items = data.value("sceneItems", json::array());
+	if (!items.is_array())
+		return;
+	for (const json& item : items)
+	{
+		const std::string name = StringMember(item, "sourceName");
+		if (name.empty())
+			continue;
+		const std::string type = StringMember(item, "sourceType");
+		const bool isGroup = item.contains("isGroup") && item["isGroup"].is_boolean() && item["isGroup"].get<bool>();
+		if (isGroup)
+		{
+			if (m_audioScenesSeen.insert(name).second)
+				SendAudioScanRequest("GetGroupSceneItemList", json{ { "sceneName", name } }, name, false);
+		}
+		else if (type == "OBS_SOURCE_TYPE_SCENE")
+		{
+			if (m_audioScenesSeen.insert(name).second)
+				SendAudioScanRequest("GetSceneItemList", json{ { "sceneName", name } }, name, false);
+		}
+		else if (m_audioInputsSeen.insert(name).second)
+			SendAudioScanRequest("GetInputMute", json{ { "inputName", name } }, name, false);
+	}
+}
+
+void ObsWebSocket::PublishAudioSources()
+{
+	if (!m_audioScanDone)
+		return;
+	std::vector<AudioSource> sources;
+	std::string names;
+	for (const bool global : { false, true })
+		for (const std::string& name : m_audioOrder)
+		{
+			const auto& [muted, isGlobal] = m_audioMuted[name];
+			if (isGlobal != global)
+				continue;
+			sources.push_back(AudioSource{ Utf8ToWide(name), muted, isGlobal });
+			names += (names.empty() ? "\"" : ", \"") + name + "\"" + (muted ? " (muted)" : "") + (isGlobal ? " (global)" : "");
+		}
+	LOG_INFO("Audio sources of scene \"" + m_audioScene + "\": " + std::to_string(sources.size()) +
+			 (names.empty() ? std::string() : ": " + names));
+	if (OnAudioSources)
+		OnAudioSources(Utf8ToWide(m_audioScene), sources);
 }

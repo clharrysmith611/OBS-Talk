@@ -61,6 +61,7 @@ OBS-Talk lets you control OBS Studio with your voice. Say **"OBS start recording
 ## What you can do
 - Start, stop and toggle recording and streaming by voice. See [[Recording Commands]] and [[Streaming Commands]].
 - Switch OBS scenes by saying their names. See [[Scene Commands]] and [[Name Scenes]].
+- Mute and unmute the audio sources of the current scene by name, such as **"OBS mute mic"**. See [[Audio Commands]].
 - Bring the OBS-Talk window to the front by saying **"OBS talk"**. See [[Window Commands]].
 - Add your own voice commands for almost anything OBS can do by editing simple rules. See [[Adding Your Own Voice Command]].
 - See a short confirmation on screen when a command works. See [[Command Toasts]].
@@ -108,6 +109,7 @@ Step-by-step guides for common jobs:
 - [[Recording Hands-Free]]: record without touching OBS.
 - [[Streaming Hands-Free]]: go live and end the stream by voice.
 - [[Switching Scenes by Voice]]: give scenes names and switch between them.
+- [[Muting Audio by Voice]]: mute and unmute your microphone or any other audio source.
 - [[Adding Your Own Voice Command]]: make OBS do something new when you say a phrase.
 - [[Changing What a Command Does]]: change, add or remove phrases and actions.
 - [[Testing Rules Without Speaking]]: try rules from the CLIPS Console.
@@ -151,6 +153,16 @@ Step-by-step guides for common jobs:
 5. Say **"OBS switch to"** followed by a spoken name, for example **"OBS switch to intro"**. Other starting words work too: "go to", "change to", "cut to", "show" and more. See [[Scene Commands]].
 6. To see every scene phrase OBS-Talk is listening for right now, open [[Your Speech Commands Right Now]].
 > **Tip:** Names with numbers work both ways: a scene called "Scene 2" can be called "scene 2" or "scene two".
+)HELP", nullptr },
+
+	{ 1, L"Muting Audio by Voice", LR"HELP(
+1. Make sure OBS-Talk is connected to OBS. It reads the audio sources of the scene OBS is showing as soon as it connects, and again whenever you switch scenes or add, remove or rename sources.
+2. Look at the names in the **Audio Mixer** of OBS. Those are the names you say, in lowercase without punctuation: "Mic/Aux" is "mic aux", "Desktop Audio" is "desktop audio". "Mic/Aux" can also be called "mic" or "microphone", and "Desktop Audio" "desktop" or "desktop sound".
+3. Say **"OBS mute"** and the name, for example **"OBS mute mic"**. The source is muted in OBS, and with toasts on **Muted: Mic/Aux** appears.
+4. Say **"OBS unmute"** and the name, for example **"OBS unmute mic"**, to hear it again.
+5. To see every source and phrase OBS-Talk is listening for right now, open [[Your Speech Commands Right Now]].
+> **Tip:** A source with a long or hard-to-say name is easier to use after renaming it in OBS (right-click it in the Audio Mixer and choose **Rename**). OBS-Talk picks up the new name at once.
+> **Note:** Only sources in the current scene (and the global audio devices from OBS **Settings > Audio**) can be muted by voice. Switch to the scene first. See [[Audio Commands]].
 )HELP", nullptr },
 	{ 1, L"Adding Your Own Voice Command", LR"HELP(
 This example adds **"OBS pause recording"** and **"OBS resume recording"**. The same steps work for anything obs-websocket can do: muting an input, starting the replay buffer, saving a replay and more.
@@ -254,6 +266,7 @@ Every command is the wake word **"OBS"** followed by a phrase, for example **"OB
 - [[Recording Commands]]: start, stop and toggle recording.
 - [[Streaming Commands]]: start, stop and toggle streaming.
 - [[Scene Commands]]: switch to a scene by name.
+- [[Audio Commands]]: mute and unmute an audio source of the current scene by name.
 - [[Window Commands]]: bring the OBS-Talk window to the front.
 - [[Your Speech Commands Right Now]]: every phrase your current rules listen for, read live from the rules engine.
 - [[Tips for Reliable Recognition]]: get better results.
@@ -376,6 +389,44 @@ Say **"OBS"**, a starting word, then a spoken scene name. For example, **"OBS sw
 > **Tip:** [[Your Speech Commands Right Now]] lists every scene and spoken name OBS-Talk is listening for at the moment.
 )HELP", nullptr },
 
+	{ 1, L"Audio Commands", LR"HELP(
+Say **"OBS"**, a mute or unmute word, then the name of an audio source. For example, **"OBS mute mic"** mutes the source "Mic/Aux" and **"OBS unmute desktop audio"** unmutes "Desktop Audio" (request `SetInputMute`).
+## Which sources
+- Every source with audio in the scene OBS is showing (the program scene), including the sources inside scenes and groups placed in it.
+- The global audio devices from OBS **Settings > Audio** (such as Desktop Audio and Mic/Aux), which are heard in every scene.
+- OBS-Talk reads them when it connects and again whenever you switch scenes, or add, remove or rename sources. A source in another scene cannot be muted by voice until you switch to that scene.
+## Spoken source names
+- A source's spoken name is its OBS name in lowercase without punctuation: "Mic/Aux" is "mic aux", "Game Capture" is "game capture".
+- Names with numbers also work with the number as a word: "mic 2" and "mic two".
+- "Mic/Aux" can also be called "mic" or "microphone", and "Desktop Audio" "desktop" or "desktop sound", unless another source already has that name.
+- To use an easier name, rename the source in OBS (right-click it in the Audio Mixer and choose **Rename**).
+## Mute (NAME is a spoken source name)
+- mute NAME, mute the NAME
+- mute NAME audio, mute the NAME audio
+- silence NAME, silence the NAME
+- turn off NAME, turn off the NAME
+- turn off NAME audio, turn off the NAME audio
+- turn NAME off, turn the NAME off
+## Unmute
+- unmute NAME, unmute the NAME
+- unmute NAME audio, unmute the NAME audio
+- un mute NAME, un mute the NAME (how Windows often writes "un-mute")
+- un mute NAME audio, un mute the NAME audio
+- turn on NAME, turn on the NAME
+- turn on NAME audio, turn on the NAME audio
+- turn NAME on, turn the NAME on
+## Messages
+- "Muting Mic/Aux", "Unmuting Mic/Aux": the request was sent.
+- "Mic/Aux is already muted", "Mic/Aux is not muted": nothing was sent, because the source is already that way.
+- "Cannot mute Mic/Aux: not connected to OBS".
+- "No audio source in the current scene matches "mute banjo"": the words after mute or unmute are not the spoken name of an audio source in the current scene. Check the name in the OBS Audio Mixer and the **Audio > Sources** row of the [[Status Window]].
+## Notes
+- If a source's spoken name is also a phrase of another command (for example a source named "recording", so "turn on recording"), the other command wins. Rename the source in OBS.
+- When two sources have the same spoken name, the first one listed in **Audio > Sources** gets it.
+- With toasts on, **Muted: Mic/Aux** or **Unmuted: Mic/Aux** appears once OBS reports the change. See [[Command Toasts]].
+> **Tip:** [[Your Speech Commands Right Now]] lists every audio source and spoken name OBS-Talk is listening for at the moment.
+)HELP", nullptr },
+
 	{ 1, L"Window Commands", LR"HELP(
 Say **"OBS"** and then one of these phrases.
 ## Bring OBS-Talk to the front (talk)
@@ -415,7 +466,7 @@ Restores the OBS-Talk [[Main Window]] if it is minimized, brings it in front of 
 )HELP", nullptr },
 
 	{ 1, L"Your Speech Commands Right Now", LR"HELP(
-This list is read from the running rules engine each time you open this topic, so it includes your own commands and the spoken names of your scenes. Say **"OBS"** first.
+This list is read from the running rules engine each time you open this topic, so it includes your own commands, the spoken names of your scenes and the audio sources of the current scene. Say **"OBS"** first.
 )HELP", &LiveCommandList },
 
 	{ 1, L"Tips for Reliable Recognition", LR"HELP(
@@ -427,13 +478,14 @@ This list is read from the running rules engine each time you open this topic, s
 - If the wake word itself is often misheard, the log shows the text that was ignored; report it (see [[Sending Your Log for Support]]) so that form can be added.
 - Choose scene names that sound different from each other and from the command phrases. Two or three plain words work best.
 - Game audio and voices from speakers can reach the microphone and be heard as speech. Use headphones if that happens.
+- If background noise (fans, keyboard, game audio, a TV) makes commands go missing, choose a **Noise reduction** in [[Microphone]]. [[Noise Reduction]] explains which to try first.
 - Windows speech recognition works best when Windows has a speech language installed that matches the language you speak (**Windows Settings > Time & language > Speech**).
 )HELP", nullptr },
 	{ 0, L"Windows and Menus", LR"HELP(
 OBS-Talk is one main window with a few more windows you open from its menus:
 - [[Main Window]]: the version, the connection and the recording state.
 - [[Menu Reference]]: every menu command.
-- [[Microphone]]: choose the microphone OBS-Talk listens to.
+- [[Microphone]]: choose the microphone OBS-Talk listens to and its [[Noise Reduction]].
 - [[Name Scenes]]: the names you say to switch scenes.
 - [[Status Window]]: everything OBS-Talk hears, decides and sends, live.
 - [[Command Toasts]]: the on-screen confirmations.
@@ -456,7 +508,7 @@ See [[Menu Reference]] for the menus.
 
 	{ 1, L"Menu Reference", LR"HELP(
 ## Settings
-- **Microphone...** chooses the microphone OBS-Talk listens to. See [[Microphone]].
+- **Microphone...** chooses the microphone OBS-Talk listens to and its noise reduction. See [[Microphone]] and [[Noise Reduction]].
 - **CLIPS Rules...** opens the [[CLIPS Rules Window]], where you view and change the rules behind the speech commands.
 - **Exit** closes OBS-Talk. If the CLIPS Rules window or Name Scenes has unsaved changes, it asks whether to save them first.
 ## Scenes
@@ -474,11 +526,70 @@ See [[Menu Reference]] for the menus.
 	{ 1, L"Microphone", LR"HELP(
 Open it with **Settings > Microphone...**.
 - The list shows **Default Windows recording device** and every microphone in Windows. The default follows whatever Windows uses as the default recording device (**Windows Settings > System > Sound > Input**).
+- **Noise reduction** chooses how OBS-Talk removes background noise before speech recognition hears it, or **Off**. The box below it explains the selected choice, with its advantages (+) and disadvantages (-), and which one to try first. See [[Noise Reduction]].
+- **Strength** (Light, Medium, Strong) is only available for RNNoise and SpeexDSP. Stronger removes more noise but can also remove soft words.
 - **Input level** shows how loud the selected microphone is right now. It should move when you speak and stay near the bottom when you are quiet. If it does not move, the microphone is muted, turned down or not the one you are speaking into.
+- **After reduction** shows the same microphone after the selected noise reduction and strength, so you can compare them before saving. Stay quiet: the lower it stays, the more noise is removed. Then speak: it should still move clearly.
 - **Refresh** reads the list again, for example after you plug in a USB microphone.
-- **Save** starts listening to the selected microphone at once and remembers it. **Cancel** closes without changing anything.
-The microphone is opened in shared mode, so OBS and other apps can keep using it at the same time.
+- **Save** starts listening to the selected microphone with the selected noise reduction at once and remembers both. **Cancel** closes without changing anything.
+The microphone is opened in shared mode, so OBS and other apps can keep using it at the same time, also with noise reduction on. The noise reduction only changes what OBS-Talk hears, not the sound OBS records or streams.
 > **Tip:** If the chosen microphone is unplugged, OBS-Talk cannot listen; the [[Status Window]] shows the problem under **Speech > Recognizer**. Plug it back in and click **Save** here again, or choose **Default Windows recording device**.
+)HELP", nullptr },
+
+	{ 1, L"Noise Reduction", LR"HELP(
+Background noise such as fans, keyboards, game audio or a TV makes Windows speech recognition miss or mishear commands. Choose a **Noise reduction** in **Settings > Microphone...** (see [[Microphone]]) to clean the sound before OBS-Talk listens to it. It only changes what OBS-Talk hears; OBS records and streams your microphone as before.
+## Which to try first
+1. **Windows voice processing (Voice Clarity)**: free, built into Windows and uses no extra CPU in OBS-Talk.
+2. **RNNoise (AI noise suppression)**, if noise still gets through or it changes all the time (keyboard, game audio, music).
+3. **SpeexDSP (lightest)**, if your PC is slow or the noise is a steady hum or fan.
+4. **Windows Voice Capture DSP**, if none of the above help.
+If you have NVIDIA Broadcast, Windows Studio Effects or another noise-cancelling app, its microphone is often the best of all (see **Noise-cancelling app** below).
+## How to compare them
+1. Open **Settings > Microphone...** and choose a **Noise reduction**.
+2. Stay quiet for a few seconds with your usual background noise: **After reduction** should stay low, lower than **Input level**.
+3. Speak: **After reduction** should still move clearly.
+4. Click **Save**, say a few commands and watch **Speech > Last heard** in the [[Status Window]]. If words go missing or are misheard more often, try a lighter **Strength**, another method or **Off**.
+## Off
+Speech recognition hears the microphone exactly as Windows delivers it.
+- + Nothing added: no extra CPU and no delay.
+- + Best in a quiet room or with a headset microphone close to your mouth.
+- - No help with background noise.
+## Windows voice processing (Voice Clarity)
+OBS-Talk opens the microphone as a voice-call stream, so Windows cleans it the way it does for Teams or Phone Link: Voice Clarity on Windows 11, or the noise suppression of your microphone's driver.
+- + Built into Windows: nothing to install and no extra CPU in OBS-Talk.
+- + Tuned for voices by Microsoft or your device maker; often also removes echo.
+- - What it does depends on your PC and microphone; on some it changes nothing. Compare **After reduction** with **Input level** to see.
+- - It is turned off if **Audio enhancements** is Off for the microphone in **Windows Settings > System > Sound**.
+- - Windows may lower other sounds while it is on, as it does during calls. If it does, open **Control Panel > Sound > Communications** and choose **Do nothing**.
+## RNNoise (AI noise suppression)
+A small neural network (RNNoise, by Xiph.Org and Mozilla) built into OBS-Talk that keeps voices and removes other sounds.
+- + Removes changing noise too: keyboard, mouse clicks, fans, game audio, music, TV.
+- + Still light: about 1% of one CPU core and 10 ms of delay.
+- - Can clip soft or quiet words, which may lower accuracy; use **Light** or **Medium** if words go missing.
+- - Does not remove other people talking.
+- **Strength:** Light keeps 40% of the original sound mixed in, Medium 15%, Strong none.
+## SpeexDSP (lightest)
+Classic noise suppression (SpeexDSP, by Xiph.Org) built into OBS-Talk. It learns the steady background noise and subtracts it.
+- + The lightest choice: almost no CPU and 20 ms of delay.
+- + Good at steady noise: fans, air conditioning, computer hum, hiss.
+- - Weak against changing noise: keyboard, clicks, music, game audio, voices.
+- - Strong settings can make your voice sound watery and lower accuracy.
+- **Strength:** Light removes up to 15 dB of noise, Medium 25 dB, Strong 40 dB.
+## Windows Voice Capture DSP
+The noise suppression and automatic gain control that Windows provides for voice-chat programs, used without echo cancellation.
+- + Part of every Windows 10 and 11 PC: nothing to install, light on CPU.
+- + Automatic gain evens out loud and quiet speech.
+- - Older technology: better at steady noise than at keyboard, game audio or voices.
+- - The automatic gain can raise background noise between your words.
+## Noise-cancelling app (NVIDIA Broadcast, Windows Studio Effects, ...)
+Use the clean virtual microphone of an app you already have: NVIDIA Broadcast (NVIDIA RTX graphics), Windows Studio Effects (Copilot+ PCs), Elgato Wave Link, SteelSeries Sonar, Krisp and others. Turn on its noise removal, then choose its microphone (for example **Microphone (NVIDIA Broadcast)**) in the **Microphone** list. OBS-Talk adds no processing of its own.
+- + Usually the strongest noise removal, often with the graphics card or an NPU doing the work.
+- + OBS can use the same clean microphone.
+- - Needs that app or hardware, which must be running while you use OBS-Talk.
+- - NVIDIA Broadcast uses the graphics card, which can cost a little game performance.
+## If it cannot start
+If the selected noise reduction cannot start, OBS-Talk listens to the microphone without it, and **Speech > Recognizer** in the [[Status Window]] says **Listening without noise reduction** with the reason. **After reduction** in the Microphone window shows **Not available** with the reason. Choose another method or **Off**. The log has the details (see [[Sending Your Log for Support]]).
+> **Tip:** No noise reduction removes other people talking or voices from speakers well. Headphones and a microphone close to your mouth help most. See [[Tips for Reliable Recognition]].
 )HELP", nullptr },
 
 	{ 1, L"Name Scenes", LR"HELP(
@@ -501,12 +612,16 @@ Open it with **View > Show Status**. It stays on top of other windows, so you ca
 - **Last request**, **Last error**: the last request sent to OBS and the last error OBS returned.
 - **Stop confirmation**: the last "Are you sure?" question before stopping recording or streaming and your answer (see [[Confirming a Stop]]).
 ## Speech
-- **Recognizer**, **Microphone**: whether speech recognition is running and which microphone it uses.
+- **Recognizer**, **Microphone**: whether speech recognition is running and which microphone it uses. **Listening without noise reduction** means the selected noise reduction could not start; the reason follows in brackets.
+- **Noise reduction**: the noise reduction and strength chosen in [[Microphone]]. See [[Noise Reduction]].
 - **Command phrases**: how many phrases the recognizer listens for.
 - **Last heard**: exactly what Windows heard last, including speech that was ignored.
 - **Last command**: the last phrase passed to the rules.
 ## Scenes
 - **OBS scenes**, **Current scene**, **Spoken names**, **Switch by name**: the scenes read from OBS and the names you can say.
+## Audio
+- **Sources**: the audio sources of the current scene and the global audio devices, with "(muted)" after the muted ones. See [[Audio Commands]].
+- **Mute by name**: how many spoken source names the mute and unmute commands listen for.
 ## Toast
 - **Command toasts**, **Last toast**: whether toasts are on and the last one shown.
 ## CLIPS
@@ -518,7 +633,7 @@ Open it with **View > Show Status**. It stays on top of other windows, so you ca
 )HELP", nullptr },
 
 	{ 1, L"Command Toasts", LR"HELP(
-A toast is a short confirmation in the middle of the screen, such as **Recording Started**, **Stream Stopped** or **Scene: Game**, with a short sound. Turn toasts on or off with **View > Toast Successful Commands**.
+A toast is a short confirmation in the middle of the screen, such as **Recording Started**, **Stream Stopped**, **Scene: Game** or **Muted: Mic/Aux**, with a short sound. Turn toasts on or off with **View > Toast Successful Commands**.
 - A toast appears only after OBS reports that a request from the rules worked, so it confirms the command really happened.
 - It disappears after about two seconds. Click it to close it sooner.
 - Requests without their own text show the request name in words, for example **Pause Record**.
@@ -647,12 +762,17 @@ See [[Facts and Functions Reference]] for what OBS-Talk provides, and the CLIPS 
 - `(obs-streaming on)` or `(obs-streaming off)`: the streaming state. Absent while not connected.
 - `(obs-current-scene "Scene")`: the scene OBS is showing. Absent while not connected.
 - `(obs-scene "Scene" "spoken name")`: one fact for each spoken name of each scene (see [[Name Scenes]]), written like speech-heard.
+- `(obs-audio-source "Source" "spoken name")`: one fact for each spoken name of each audio source in the current scene and each global audio device (see [[Audio Commands]]). Absent while not connected.
+- `(obs-audio-mute "Source" on)` or `(obs-audio-mute "Source" off)`: whether that audio source is muted. Absent while not connected.
 ## Facts and templates in the default rules
 - `(speech-command (phrase "words") (command name))`: the phrase table. The recognizer listens for every phrase.
 - `(command name)`: added by `speech-to-command` when a phrase is heard. The rule for that command must retract it; otherwise `command-not-handled` removes it and prints "No rule handles the command name".
 - `(scene-switch-prefix "switch to")`: the words said before a scene name.
 - `(scene-switch-phrase (phrase "switch to game") (scene "Game"))`: made by `make-scene-switch-phrases` for every prefix and spoken name, and listened for by the recognizer.
 - `(switch-scene "Scene")`: assert it to switch OBS to that scene.
+- `(audio-mute-wording mute "turn off the" "audio")`: the words said before and after an audio source's spoken name to mute (or `unmute`) it; `""` for none.
+- `(audio-mute-phrase (phrase "mute mic") (source "Mic/Aux") (action mute))`: made by `make-audio-mute-phrases` for every wording and spoken source name, and listened for by the recognizer.
+- `(mute-audio "Source")`, `(unmute-audio "Source")`: assert one to mute or unmute that OBS audio source.
 ## Functions
 - `(obs-request "RequestType")` sends an obs-websocket request, such as `"StartRecord"`. Returns TRUE when it was sent and FALSE when OBS is not connected.
 - `(obs-request "RequestType" "json")` sends a request with data, written as a JSON string. For example:
@@ -667,11 +787,12 @@ The requests and their data are listed in the obs-websocket protocol: https://gi
 - Recording: `start-recording`, `start-recording-already-on`, `stop-recording`, `stop-recording-already-off`, `toggle-recording`.
 - Streaming: `start-streaming`, `start-streaming-already-on`, `stop-streaming`, `stop-streaming-already-off`, `toggle-streaming`.
 - Scenes: `make-scene-switch-phrases`, `speech-to-scene-switch`, `switch-scene`, `switch-scene-already-current`.
+- Audio: `make-audio-mute-phrases`, `speech-to-audio-mute`, `speech-to-audio-unmute`, `audio-mute-source-not-found`, `mute-audio`, `mute-audio-already-muted`, `unmute-audio`, `unmute-audio-already-unmuted` (wordings in the deffacts `audio-mute-wordings`, function `audio-mute-phrase-text`).
 - Window: `talk` (phrases in the deffacts `window-speech-commands`).
 )HELP", nullptr },
 
 	{ 1, L"Default Rules and Updates", LR"HELP(
-The default rules are the built-in commands: the phrase tables and the rules for recording, streaming and scenes. They live in your rules file like your own rules, so you can change them.
+The default rules are the built-in commands: the phrase tables and the rules for recording, streaming, scenes, audio and the window. They live in your rules file like your own rules, so you can change them.
 ## When OBS-Talk is updated
 - When a new version brings changed default rules, OBS-Talk merges them into your rules file the next time it starts. It adds only constructs whose **name** is not in your file yet, so your own rules and your changes to default rules are kept.
 - If your rules file has an error at that moment, the merge waits until the file loads again.
@@ -685,7 +806,7 @@ The default rules are the built-in commands: the phrase tables and the rules for
 	{ 1, L"Using an AI Assistant to Write Rules", LR"HELP(
 The top of your rules file contains **INSTRUCTIONS FOR AN AI ASSISTANT**: a short description of OBS-Talk, the facts and functions, and how the answer must look. An AI chat assistant that reads them can write working rules for you.
 1. Open **Settings > CLIPS Rules...**, click in the editor and press **Ctrl+A**, then **Ctrl+C** to copy the whole file.
-2. In the AI chat, paste it and ask for what you want, for example: "Add a speech command that mutes the input Mic/Aux when I say mute my mic, and unmutes it when I say unmute my mic."
+2. In the AI chat, paste it and ask for what you want, for example: "Add a speech command that pauses the recording when I say pause recording, and resumes it when I say resume recording."
 3. Paste the answer at the end of the rules in the editor.
 4. Click **Check Rules**. If there is an error, paste the error message into the chat and ask for a fix.
 5. Click **Save & Apply** and try the new phrase.
@@ -758,7 +879,7 @@ The OBS WebSocket settings in OBS are left as they are. You can change them in O
 	{ 0, L"Files and Settings", LR"HELP(
 OBS-Talk keeps everything in one folder: `%APPDATA%\OBS-Talk` (type it in the File Explorer address bar, or use **Open Rules Folder** in the CLIPS Rules window).
 - **OBS-Talk Rules.clp**: your CLIPS rules, including the default commands. Edit it in the [[CLIPS Rules Window]]. If you edit it in another editor, use **Reload From File** and **Save & Apply** (or restart OBS-Talk) to load it.
-- **Settings.json**: the microphone, the spoken scene names and the toast setting.
+- **Settings.json**: the microphone and its noise reduction, the spoken scene names and the toast setting.
 - **ClipsRules.json**: the size and position of the CLIPS Rules window, the CLIPS Console history and which default rules have been merged.
 - **OBS-Talk.log**: the log. Entries older than 28 days are removed. **Help > Copy Log to Clipboard** copies the most recent part. It never contains passwords.
 OBS-Talk also writes the WebSocket server settings of OBS in `%APPDATA%\obs-studio\plugin_config\obs-websocket\config.json`. See [[Automatic Connection]].
@@ -781,13 +902,15 @@ Still stuck? See [[Sending Your Log for Support]].
   - Nothing changes: the microphone or speech recognition is not working (steps 1 and 2).
   - It shows your words but they are listed as ignored in the log: you did not start with the wake word, or it was heard as something else. Say "OBS" clearly first. See [[The Wake Word]].
   - It shows different words: speak more clearly, move closer to the microphone, or add that wording as a phrase. See [[Tips for Reliable Recognition]].
+  - It works in a quiet room but not with background noise: choose a **Noise reduction** in [[Microphone]] (see [[Noise Reduction]]). If it got worse after choosing one, use a lighter **Strength**, another method or **Off**.
 4. Check that the phrase is in [[Your Speech Commands Right Now]]. Only exact phrases work.
 )HELP", nullptr },
 
 	{ 1, L"A Command Is Heard but Nothing Happens", LR"HELP(
 Look at the Activity list in the [[Status Window]] or the live view of the [[CLIPS Rules Window]] right after you speak:
 - **Cannot ... not connected to OBS**: OBS-Talk is not connected. See [[Cannot Connect to OBS]].
-- **OBS is already recording**, **OBS is not streaming**, **OBS is already showing scene ...**: OBS is already in that state, so nothing was sent.
+- **OBS is already recording**, **OBS is not streaming**, **OBS is already showing scene ...**, **... is already muted**, **... is not muted**: OBS is already in that state, so nothing was sent.
+- **No audio source in the current scene matches ...**: the name after mute or unmute is not an audio source of the scene OBS is showing. See [[Audio Commands]].
 - **No rule handles the command ...**: the phrase exists but no rule acts on its command. Check the rule's name and the command name in the phrase (see [[Adding Your Own Voice Command]]).
 - No **Speech command** line at all: the phrase did not match. Compare **Speech > Last heard** with [[Your Speech Commands Right Now]].
 - The request was sent, but **OBS > Last error** shows an error: OBS refused the request, for example because there is no stream key or the scene no longer exists. The error says why.
@@ -836,6 +959,31 @@ If you cannot find the problem, **Export Rules File...** to keep a copy, then **
 - **Alt+Left** or **Backspace**: back. **Alt+Right**: forward.
 - **Esc**: clear the search, or close the help when the search is empty.
 - **Tab**: move between the search box, the topic list, the text and the buttons.
+)HELP", nullptr },
+
+	{ 0, L"Open-Source Software", LR"HELP(
+The noise reduction (see [[Noise Reduction]]) uses these open-source libraries, included in OBS-Talk under the BSD 3-clause license:
+- **RNNoise** 0.1.1, https://github.com/xiph/rnnoise
+- **SpeexDSP** 1.2.1, https://github.com/xiph/speexdsp
+## RNNoise
+Copyright (c) 2017, Mozilla
+Copyright (c) 2007-2017, Jean-Marc Valin
+Copyright (c) 2005-2017, Xiph.Org Foundation
+Copyright (c) 2003-2004, Mark Borgerding
+## SpeexDSP
+Copyright 2002-2008 Xiph.org Foundation
+Copyright 2002-2008 Jean-Marc Valin
+Copyright 2005-2007 Analog Devices Inc.
+Copyright 2005-2008 Commonwealth Scientific and Industrial Research Organisation (CSIRO)
+Copyright 1993, 2002, 2006 David Rowe
+Copyright 2003 EpicGames
+Copyright 1992-1994 Jutta Degener, Carsten Bormann
+## License (both libraries)
+Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
+- Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.
+- Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.
+- Neither the name of the Xiph.Org Foundation nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS \`\`AS IS'' AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE FOUNDATION OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 )HELP", nullptr },
 
 	{ 0, L"Keeping This Help Up to Date", LR"HELP(
@@ -982,6 +1130,32 @@ Inside a line: `**bold**`, a pair of backquotes for code, `[[Topic Title]]` or `
 			for (const auto& [spoken, scene] : scenes) byScene.emplace_back(scene, spoken);
 			for (const auto& [scene, names] : Group(byScene))
 				m += L"- Scene **" + Escape(scene) + L"**: " + QuotedList(names) + L"\n";
+		}
+
+		m += L"## Audio sources\n";
+		Rows wordings, sources, muted;
+		const bool wordingsOk = QueryRows(
+			L"(do-for-all-facts ((?f audio-mute-wording)) TRUE (printout t \"@@\" (nth$ 1 ?f:implied) \"|\" "
+			L"(nth$ 2 ?f:implied) \" NAME\" (if (eq (nth$ 3 ?f:implied) \"\") then \"\" else (str-cat \" \" (nth$ 3 ?f:implied))) crlf))",
+			wordings);
+		const bool sourcesOk = QueryRows(
+			L"(do-for-all-facts ((?f obs-audio-source)) TRUE (printout t \"@@\" (nth$ 1 ?f:implied) \"|\" (nth$ 2 ?f:implied) crlf))", sources);
+		QueryRows(L"(do-for-all-facts ((?f obs-audio-mute)) (eq (nth$ 2 ?f:implied) on) (printout t \"@@\" (nth$ 1 ?f:implied) crlf))", muted);
+		if (!wordingsOk || !sourcesOk || wordings.empty())
+			m += L"> The audio phrases cannot be listed: the rules have no audio-mute wordings. See [[Audio Commands]] and [[Default Rules and Updates]].\n";
+		else if (sources.empty())
+			m += L"> No audio sources are known. OBS-Talk reads the audio sources of the current scene from OBS when it is connected. See [[Audio Commands]].\n";
+		else
+		{
+			m += L"Say a wording with NAME replaced by a spoken source name, for example \"" +
+				Escape(wordings.front().second.substr(0, wordings.front().second.find(L"NAME"))) + Escape(sources.front().second) + L"\".\n";
+			for (const auto& [action, forms] : Group(wordings))
+				m += L"- **" + Escape(action) + L"**: " + QuotedList(forms) + L"\n";
+			for (const auto& [source, names] : Group(sources))
+			{
+				const bool isMuted = std::any_of(muted.begin(), muted.end(), [&](const auto& row) { return row.first == source; });
+				m += L"- Source **" + Escape(source) + L"**" + (isMuted ? L" (muted)" : L"") + L": " + QuotedList(names) + L"\n";
+			}
 		}
 
 		SYSTEMTIME now{};

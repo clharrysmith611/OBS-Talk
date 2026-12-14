@@ -12,6 +12,9 @@
     <Filter Include="CLIPS">
       <UniqueIdentifier>{B6C2E1A4-5D3F-4E8A-9C71-2F0D8A6E4B13}</UniqueIdentifier>
     </Filter>
+    <Filter Include="Noise Reduction">
+      <UniqueIdentifier>{3E8B0C52-7A4D-4F19-B6E2-9D1C5A7F0E84}</UniqueIdentifier>
+    </Filter>
     <Filter Include="Resource Files">
       <UniqueIdentifier>{67DA6AB6-F800-4c08-8B7A-83BB121AAD01}</UniqueIdentifier>
       <Extensions>rc;ico;cur;bmp;dlg;rc2;rct;bin;rgs;gif;jpg;jpeg;jpe;resx;tiff;tif;png;wav;mfcribbon-ms</Extensions>
@@ -69,6 +72,9 @@
     <ClInclude Include="SceneNames.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="NoiseReduction.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="clips\obstalk_bridge.h">
       <Filter>CLIPS</Filter>
     </ClInclude>
@@ -112,6 +118,15 @@
     </ClCompile>
     <ClCompile Include="clips\*.c">
       <Filter>CLIPS</Filter>
+    </ClCompile>
+    <ClCompile Include="NoiseReduction.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="third_party\rnnoise\*.c">
+      <Filter>Noise Reduction</Filter>
+    </ClCompile>
+    <ClCompile Include="third_party\speexdsp\*.c">
+      <Filter>Noise Reduction</Filter>
     </ClCompile>
   </ItemGroup>
   <ItemGroup>

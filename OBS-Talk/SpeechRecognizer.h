@@ -5,8 +5,11 @@
 // hears "OBS start recording" as the wake word (see WakeWord.h) plus that exact phrase instead of a near miss
 // such as "star reporting", while other speech is still recognized as dictation.
 //
-// The microphone is always opened in shared mode (SAPI SpMMAudioIn through the Windows audio engine), so OBS
-// and other apps can use it at the same time.
+// The microphone is always opened in shared mode (SAPI SpMMAudioIn through the Windows audio engine, or WASAPI /
+// the Voice Capture DSP when noise reduction is on), so OBS and other apps can use it at the same time.
+// With noise reduction (SetNoiseReduction, see NoiseReduction.h) SAPI reads the cleaned audio from a
+// NoiseReduction::Processor instead of the microphone; if it cannot start, recognition falls back to the plain
+// microphone and the status says so.
 //
 // Recognition runs on its own background thread and does not depend on window focus, so it keeps
 // listening while another program (e.g. OBS) is in the foreground. This is not the WinRT
@@ -18,6 +21,8 @@
 
 #include <windows.h>
 #include <wrl/client.h>
+
+#include "NoiseReduction.h"
 
 #include <atomic>
 #include <functional>
@@ -51,6 +56,10 @@ public:
 	// Windows default recording device. If listening, switches to the new device right away.
 	void SetInputDevice(const std::wstring& endpointId);
 
+	// Selects the noise reduction for the microphone (see AudioSettings::NoiseReductionMethod). If listening,
+	// restarts with it right away.
+	void SetNoiseReduction(NoiseReduction::Method method, NoiseReduction::Strength strength);
+
 	// Exact phrases (lowercase words separated by spaces) to listen for as commands after the wake word
 	// (WakeWord::Variants, e.g. "OBS start recording"), in addition to dictation. Recognized commands are passed
 	// to OnRecognized like any other phrase, wake word included. If listening, the new phrases take effect right away.
@@ -70,9 +79,11 @@ private:
 	std::atomic<bool> m_stop{ false };
 	std::atomic<bool> m_running{ false };
 
-	std::mutex m_deviceLock;
+	std::mutex m_deviceLock;  // guards the microphone and noise reduction settings
 	std::wstring m_deviceId;
-	std::atomic<bool> m_deviceChanged{ false };
+	NoiseReduction::Method m_noiseMethod = NoiseReduction::Method::Off;
+	NoiseReduction::Strength m_noiseStrength = NoiseReduction::Strength::Medium;
+	std::atomic<bool> m_inputChanged{ false };
 
 	std::mutex m_phraseLock;
 	std::vector<std::wstring> m_phrases;

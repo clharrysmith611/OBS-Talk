@@ -14,7 +14,8 @@ the Help window** (Help > OBS-Talk Help, F1) in the same change: the topics in `
 ## How a speech command flows
 
 1. `SpeechRecognizer` (SAPI, background thread) recognizes a phrase and calls `OnRecognized`. It listens with one
-   grammar holding two rules: the wake word followed by any `speech-command` or `scene-switch-phrase` phrase in
+   grammar holding two rules: the wake word followed by any `speech-command`, `scene-switch-phrase` or
+   `audio-mute-phrase` phrase in
    working memory (phrases
    sent by `ClipsEngine::SetCommandPhrasesHandler` whenever they change) and free speech (dictation words). So
    "OBS start recording" is heard exactly rather than as a near miss like "star reporting", and other speech still
@@ -55,6 +56,11 @@ new mishearing there (normalized: lowercase, single spaces). `speech-command` ph
 | `(scene-switch-prefix "switch to")` | Words said before a spoken scene name to switch to it (deffacts `scene-switch-prefixes`). |
 | `(scene-switch-phrase (phrase "switch to game") (scene "Game"))` | Made by `make-scene-switch-phrases` (logical support) for every prefix and `obs-scene` name; the recognizer listens for these phrases too. |
 | `(switch-scene "Scene")` | Switches OBS to that scene (`SetCurrentProgramScene`); asserted by `speech-to-scene-switch` or by any rule / the console. |
+| `(obs-audio-source "Input" "spoken name")` | One fact per spoken name of each audio source (an input that answers `GetInputMute`) in the current program scene, including nested scenes and groups, plus the global audio devices (`GetSpecialInputs`). Normalized like `speech-heard`, with a number-words variant; "Mic/Aux" also gets "mic" / "microphone" and "Desktop Audio" "desktop" / "desktop sound" when free. Kept by `ClipsEngine::SetStateFacts` from `PublishAudioSources()` in `OBS-Talk.cpp`; none while disconnected. |
+| `(obs-audio-mute "Input" on)` / `(obs-audio-mute "Input" off)` | Mute state of each of those audio sources, updated from `InputMuteStateChanged`; none while disconnected. |
+| `(audio-mute-wording mute "turn off the" "audio")` | Words said before and after a spoken audio source name to `mute` or `unmute` it (deffacts `audio-mute-wordings`). |
+| `(audio-mute-phrase (phrase "mute mic") (source "Mic/Aux") (action mute))` | Made by `make-audio-mute-phrases` (logical support) for every wording and `obs-audio-source` name; the recognizer listens for these phrases too. |
+| `(mute-audio "Input")` / `(unmute-audio "Input")` | Mutes / unmutes that input (`SetInputMute`); asserted by `speech-to-audio-mute` / `speech-to-audio-unmute` or by any rule / the console. |
 | `(obs-request "Type")` | Sends an obs-websocket v5 request; returns TRUE when sent, FALSE when not connected. |
 | `(obs-request "Type" "{json}")` | Same, with `requestData` as a JSON object string, e.g. `"{\"sceneName\":\"Game\"}"`. |
 | `(app-action "show-main-window")` | Runs an OBS-Talk action (not an OBS request). `show-main-window` restores the main window, brings it to the front and focuses it. Returns TRUE when accepted, FALSE for an unknown action. |
@@ -71,13 +77,14 @@ https://github.com/obsproject/obs-websocket/blob/master/docs/generated/protocol.
 | Instructions comment at the top of a new rules file | `DefaultRulesText()` in `OBS-Talk\ClipsEngine.cpp` |
 | Default-rules fingerprint (auto-merge for existing users) | `Fingerprint(DefaultRuleConstructs())` in `OBS-Talk\ClipsEngine.cpp`; stored as `defaultRulesHash` in `%APPDATA%\OBS-Talk\ClipsRules.json` |
 | `obs-request` CLIPS function, `ot_replace_fact`, `ot_fact_slot_strings` | `OBS-Talk\clips\obstalk_bridge.c` / `.h` |
-| Command phrases for the recognizer's grammar | `NotifyCommandPhrases()` in `OBS-Talk\ClipsEngine.cpp` (`speech-command` and `scene-switch-phrase` phrases) -> `SpeechRecognizer::LoadCommandGrammar` |
+| Command phrases for the recognizer's grammar | `NotifyCommandPhrases()` in `OBS-Talk\ClipsEngine.cpp` (`speech-command`, `scene-switch-phrase` and `audio-mute-phrase` phrases) -> `SpeechRecognizer::LoadCommandGrammar` |
 | Wake word and its accepted variants | `WakeWord::Variants()` / `WakeWord::Strip()` in `OBS-Talk\WakeWord.h` |
 | `obs-request` handler (JSON parse, send) | `WM_CREATE` and `SendObsRequest()` in `OBS-Talk\OBS-Talk.cpp` |
 | `app-action` CLIPS function (OBS-Talk actions, e.g. `show-main-window`) | `OtAppAction` / `ot_set_action_handler` in `OBS-Talk\clips\obstalk_bridge.c` -> `ClipsEngine::SetAppActionHandler` -> the handler in `WM_CREATE` in `OBS-Talk\OBS-Talk.cpp`, which posts `WM_APP_SHOW_MAIN_WINDOW` so `BringMainWindowToFront()` runs outside the CLIPS run. Add a new action name there (and post a message for any UI work) |
 | "Are you sure?" before stopping recording / streaming | `OutputStoppedBy()`, `ConfirmStop()` and `WM_APP_CONFIRM_STOP` in `OBS-Talk\OBS-Talk.cpp`: every `StopRecord` / `StopStream` (and `ToggleRecord` / `ToggleStream` while on) from any rule, the console or the record button waits for Yes; the `obs-request` returns TRUE while it waits. A new request that stops an output should be added to `OutputStoppedBy()` |
 | State facts from OBS (`obs-recording`, `obs-streaming`, `obs-current-scene`) | `WM_APP_OBS_RECORDING`, `WM_APP_OBS_STREAMING`, `WM_APP_OBS_CURRENT_SCENE` and `UpdateConnectionUi` in `OBS-Talk\OBS-Talk.cpp` |
-| OBS events received | `ObsWebSocket::HandleMessage` in `OBS-Talk\ObsWebSocket.cpp` (subscribed: `EventSubscriptionConfig`, `EventSubscriptionScenes`, `EventSubscriptionOutputs`; scene and scene collection changes ask for the scene list again) |
+| OBS events received | `ObsWebSocket::HandleMessage` in `OBS-Talk\ObsWebSocket.cpp` (subscribed: `EventSubscriptionConfig`, `EventSubscriptionScenes`, `EventSubscriptionInputs`, `EventSubscriptionOutputs`, `EventSubscriptionSceneItems`; scene and scene collection changes ask for the scene list again) |
+| Audio sources of the current scene and their mute state | The audio scan at the end of `OBS-Talk\ObsWebSocket.cpp` (`StartAudioScan`: `GetSceneItemList` / `GetGroupSceneItemList` recursively plus `GetSpecialInputs`, then `GetInputMute` per input; the scan's own requests never reach `OnRequestCompleted` / `OnRequestFailed`). It reruns on a program scene change, scene item / input create, remove and rename; `InputMuteStateChanged` updates the mute state. `OnAudioSources` -> `WM_APP_OBS_AUDIO_SOURCES` -> `PublishAudioSources()` in `OBS-Talk\OBS-Talk.cpp` (spoken names, aliases, `obs-audio-source` / `obs-audio-mute` facts, Status rows) |
 | Status window (View > Show Status): rows, activity, CLIPS facts | `OBS-Talk\StatusWindow.h` / `.cpp` (`kDefaultRows`, `RefreshPolled()`) |
 | Toast after a successful command (View > Toast Successful Commands, `"toast"` in `Settings.json`) | `OBS-Talk\Toast.h` / `.cpp` (`Toast::CommandText()` maps a request type to the short text, e.g. `StartRecord` -> "Recording Started"); `g_pendingToasts` and `WM_APP_OBS_REQUEST_DONE` in `OBS-Talk\OBS-Talk.cpp` show it when OBS reports the `obs-request` succeeded |
 | Spoken scene names (Scenes > Name Scenes window, `"scenes"` in `Settings.json`), scene list from OBS | `OBS-Talk\SceneNames.h` / `.cpp`: `SceneForSpokenName()`, `SpokenNames()`, `Scenes()`, `PublishSceneFacts()` (the `obs-scene` facts); `GetSceneList` parsed in `ObsWebSocket::HandleMessage` (`OnSceneList` -> `WM_APP_OBS_SCENES`, `OnCurrentSceneChanged` -> `WM_APP_OBS_CURRENT_SCENE`) |
@@ -170,7 +177,8 @@ detailed status of OBS-Talk and OBS. The menu item is a check box; closing the w
 
 - **Status** rows grouped by area: `OBS` (connection, status text, recording, streaming, last request, stop confirmation, last error),
   `Speech` (recognizer, microphone, command phrases, last heard, last command), `Scenes` (OBS scenes found, current
-  scene, spoken names, spoken names available to switch by name), `CLIPS` (engine, rules file, load error, last input,
+  scene, spoken names, spoken names available to switch by name), `Audio` (audio sources of the current scene with
+  their mute state, spoken source names available to mute by name), `CLIPS` (engine, rules file, load error, last input,
   last output, last run), `Toast` (command toasts on/off, last toast).
 - **Activity**: a time-stamped list (newest 500) of text heard, CLIPS input (`CLIPS in`: asserts, state facts,
   console commands), CLIPS output (`CLIPS out`: `obs-request` calls; `CLIPS`: printout `Output:` lines, errors and
@@ -269,7 +277,9 @@ Say the wake word first, e.g. "OBS start recording".
 | `stop-streaming` | stop streaming, stop the stream, stop stream, stop streaming now, end streaming, end the stream, end stream, finish streaming, turn off streaming, turn off the stream, turn streaming off | `StopStream` after the user confirms (says "OBS is not streaming" when off) |
 | `toggle-streaming` | toggle streaming, toggle the stream, toggle stream | `ToggleStream` (confirmed and sent as `StopStream` when on) |
 | `switch-scene` | any `scene-switch-prefix` followed by a spoken scene name: switch to, switch to the, switch to scene, switch scene to, change to, change to the, change scene to, go to, go to the, go to scene, cut to, cut to the, show, show scene; e.g. "switch to game" | `SetCurrentProgramScene` with `{"sceneName": ...}` (says "OBS is already showing scene ..." when it is the current scene) |
+| `mute-audio` | an `audio-mute-wording mute` around a spoken audio source name: mute NAME, mute the NAME, mute (the) NAME audio, silence (the) NAME, turn off (the) NAME, turn off (the) NAME audio, turn (the) NAME off; e.g. "mute mic" | `SetInputMute` with `{"inputName": ..., "inputMuted": true}` (says "... is already muted"; "No audio source in the current scene matches ..." for an unknown name after mute / silence) |
+| `unmute-audio` | an `audio-mute-wording unmute`: unmute (the) NAME, unmute (the) NAME audio, un mute (the) NAME, un mute (the) NAME audio, turn on (the) NAME, turn on (the) NAME audio, turn (the) NAME on; e.g. "unmute mic" | `SetInputMute` with `"inputMuted": false` (says "... is not muted"; the same not-found message after unmute / un mute) |
 | `talk` | talk, talk to me, foreground, to the foreground, bring to foreground, bring to the foreground, bring to front, bring to the front, bring forward, come to the front, come forward, on top, bring to top, bring to the top, show yourself, show window, show the window, show main window, show the main window, open window, open the window, restore window, restore the window, pop up, wake up | none: `(app-action "show-main-window")` restores the OBS-Talk main window, brings it to the front and focuses it (flashes the taskbar button when Windows refuses) |
 
-Keep this table and the Recording, Streaming, Scene and Window Commands topics in the Help window (`kTopics` in
+Keep this table and the Recording, Streaming, Scene, Audio and Window Commands topics in the Help window (`kTopics` in
 `OBS-Talk\HelpWindow.cpp`) up to date when you add or change commands.

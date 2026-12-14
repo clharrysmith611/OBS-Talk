@@ -131,6 +131,16 @@ namespace
 		CoTaskMemFree(tokenId);
 		return recognizer->SetInput(token.Get(), TRUE);
 	}
+
+	// Makes the recognizer read the processor's cleaned audio as its live input.
+	HRESULT UseProcessedAudio(ISpRecognizer* recognizer, NoiseReduction::Processor& processor)
+	{
+		ComPtr<ISpStream> stream;
+		HRESULT hr = CoCreateInstance(CLSID_SpStream, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&stream));
+		if (SUCCEEDED(hr)) hr = stream->SetBaseStream(processor.Stream(), SPDFID_WaveFormatEx, &NoiseReduction::OutputFormat());
+		if (SUCCEEDED(hr)) hr = recognizer->SetInput(stream.Get(), TRUE);
+		return hr;
+	}
 }
 
 void SpeechRecognizer::Start()
@@ -159,7 +169,19 @@ void SpeechRecognizer::SetInputDevice(const std::wstring& endpointId)
 		return;
 	LOG_INFO(L"Microphone changed to " + (endpointId.empty() ? std::wstring(L"the Windows default") : endpointId));
 	m_deviceId = endpointId;
-	m_deviceChanged = true;
+	m_inputChanged = true;
+}
+
+void SpeechRecognizer::SetNoiseReduction(NoiseReduction::Method method, NoiseReduction::Strength strength)
+{
+	std::lock_guard<std::mutex> lock(m_deviceLock);
+	const bool same = m_noiseMethod == method && (m_noiseStrength == strength || !NoiseReduction::HasStrength(method));
+	m_noiseStrength = strength;
+	if (same)
+		return;
+	LOG_INFO(L"Noise reduction changed to " + NoiseReduction::Describe(method, strength));
+	m_noiseMethod = method;
+	m_inputChanged = true;
 }
 
 void SpeechRecognizer::SetCommandPhrases(const std::vector<std::wstring>& phrases)
@@ -252,9 +274,9 @@ void SpeechRecognizer::Run()
 		Listen(error);
 		if (m_stop)
 			break;
-		if (m_deviceChanged)
+		if (m_inputChanged)
 		{
-			LOG_INFO(L"Restarting recognition on the new microphone");
+			LOG_INFO(L"Restarting recognition with the new microphone settings");
 			continue;
 		}
 		LOG_ERROR(L"Speech recognition stopped: " + error + L"; retrying in 2 seconds");
@@ -267,26 +289,52 @@ void SpeechRecognizer::Run()
 	LOG_DEBUG(L"Speech worker thread ended");
 }
 
-// Listens until Stop(), a device change, or until the microphone stream ends; error explains why it returned early.
+// Listens until Stop(), a microphone settings change, or until the microphone stream ends; error explains why it
+// returned early.
 void SpeechRecognizer::Listen(std::wstring& error)
 {
 	std::wstring deviceId;
+	NoiseReduction::Method noiseMethod;
+	NoiseReduction::Strength noiseStrength;
 	{
 		std::lock_guard<std::mutex> lock(m_deviceLock);
 		deviceId = m_deviceId;
-		m_deviceChanged = false;
+		noiseMethod = m_noiseMethod;
+		noiseStrength = m_noiseStrength;
+		m_inputChanged = false;
 	}
 
 	ComPtr<ISpRecognizer> recognizer;
 	ComPtr<ISpRecoContext> context;
 	ComPtr<ISpRecoGrammar> dictation;
 	ComPtr<ISpRecoGrammar> commands;
+	NoiseReduction::Processor processor;  // declared last, so it stops (ending its stream) before SAPI is released
 
 	HRESULT hr = CoCreateInstance(CLSID_SpInprocRecognizer, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&recognizer));
 	if (FAILED(hr)) { error = HResultText(L"Creating the Windows speech recognizer", hr); return; }
 
-	hr = UseMicrophone(recognizer.Get(), deviceId);
-	if (FAILED(hr)) { error = HResultText(deviceId.empty() ? L"Opening the default microphone" : L"Opening the selected microphone", hr); return; }
+	bool processed = false;
+	std::wstring noiseProblem;
+	if (NoiseReduction::NeedsProcessor(noiseMethod))
+	{
+		if (processor.Start(noiseMethod, noiseStrength, deviceId, noiseProblem))
+		{
+			hr = UseProcessedAudio(recognizer.Get(), processor);
+			processed = SUCCEEDED(hr);
+			if (!processed)
+			{
+				noiseProblem = HResultText(L"Connecting the cleaned audio to the speech recognizer", hr);
+				processor.Stop();
+			}
+		}
+		if (!processed)
+			LOG_WARN(L"Listening without noise reduction: " + noiseProblem);
+	}
+	if (!processed)
+	{
+		hr = UseMicrophone(recognizer.Get(), deviceId);
+		if (FAILED(hr)) { error = HResultText(deviceId.empty() ? L"Opening the default microphone" : L"Opening the selected microphone", hr); return; }
+	}
 
 	hr = recognizer->CreateRecoContext(&context);
 	if (SUCCEEDED(hr)) hr = context->SetNotifyWin32Event();
@@ -308,11 +356,12 @@ void SpeechRecognizer::Listen(std::wstring& error)
 	hr = recognizer->SetRecoState(SPRST_ACTIVE);
 	if (FAILED(hr)) { error = HResultText(L"Starting recognition", hr); return; }
 
-	ReportStatus(L"Listening");
-	LOG_INFO(L"Listening on " + (deviceId.empty() ? std::wstring(L"the Windows default microphone") : deviceId));
+	ReportStatus(noiseProblem.empty() ? std::wstring(L"Listening") : L"Listening without noise reduction (" + noiseProblem + L")");
+	LOG_INFO(L"Listening on " + (deviceId.empty() ? std::wstring(L"the Windows default microphone") : deviceId) +
+			 (processed ? L" with noise reduction " + NoiseReduction::Describe(noiseMethod, noiseStrength) : std::wstring()));
 
 	bool streamEnded = false;
-	while (!m_stop && !streamEnded && !m_deviceChanged)
+	while (!m_stop && !streamEnded && !m_inputChanged)
 	{
 		context->WaitForNotifyEvent(200);
 		if (m_phrasesChanged)
@@ -358,17 +407,22 @@ void SpeechRecognizer::Listen(std::wstring& error)
 		}
 	}
 
+	// Ends the processor's stream first, so SAPI is not left waiting for audio while it stops.
+	processor.Stop();
 	if (commands)
 		commands->SetRuleState(nullptr, nullptr, SPRS_INACTIVE);
 	dictation->SetDictationState(SPRS_INACTIVE);
 	recognizer->SetRecoState(SPRST_INACTIVE_WITH_PURGE);
 	if (streamEnded)
-		error = L"Microphone stopped";
+	{
+		const std::wstring noiseError = processor.Error();
+		error = noiseError.empty() ? std::wstring(L"Microphone stopped") : noiseError;
+	}
 }
 
 void SpeechRecognizer::WaitMs(int ms)
 {
-	for (int t = 0; t < ms && !m_stop && !m_deviceChanged; t += 100)
+	for (int t = 0; t < ms && !m_stop && !m_inputChanged; t += 100)
 		std::this_thread::sleep_for(std::chrono::milliseconds(100));
 }
 

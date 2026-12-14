@@ -11,7 +11,9 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -46,6 +48,17 @@ public:
 	// The program scene OBS is showing: from GetSceneList and the CurrentProgramSceneChanged event.
 	std::function<void(const std::wstring& sceneName)> OnCurrentSceneChanged;
 
+	struct AudioSource
+	{
+		std::wstring name;    // the OBS input name
+		bool muted = false;
+		bool global = false;  // a global audio device (OBS Settings > Audio), heard in every scene
+	};
+	// The inputs with audio in the current program scene (including its nested scenes and groups), then the global
+	// audio devices. Sent after every scan (the program scene changed, or sources were added, removed or renamed)
+	// and whenever one of them is muted or unmuted.
+	std::function<void(const std::wstring& sceneName, const std::vector<AudioSource>& sources)> OnAudioSources;
+
 	ObsWebSocket() = default;
 	~ObsWebSocket();
 
@@ -73,6 +86,32 @@ private:
 	bool SendJson(const nlohmann::json& msg);
 	void CloseHandles();
 	void ReportState(ConnectionState state, const std::wstring& message);
+
+	// Audio source scan of the current program scene. Runs on the worker thread only (started from responses and
+	// events), so its state needs no lock.
+	void StartAudioScan(const std::string& sceneName, const char* reason);
+	void SendAudioScanRequest(const std::string& requestType, const nlohmann::json& requestData, const std::string& name, bool global);
+	// Handles a response to a request sent by the scan; false when the response is for another request.
+	bool HandleAudioScanResponse(const std::string& requestId, bool succeeded, const nlohmann::json& data);
+	void HandleAudioScanItems(const nlohmann::json& data);
+	void PublishAudioSources();
+
+	struct AudioScanRequest
+	{
+		std::string requestType;
+		std::string name;  // scene, group or input name
+		bool global = false;
+		uint64_t scan = 0;
+	};
+	std::map<std::string, AudioScanRequest> m_audioRequests;  // requestId -> scan request waiting for its response
+	uint64_t m_audioScan = 0;                // number of the latest scan; responses to older scans are dropped
+	int m_audioPending = 0;                  // requests of the latest scan still waiting for a response
+	bool m_audioScanDone = false;
+	std::string m_audioScene;                // the program scene of the latest scan
+	std::set<std::string> m_audioScenesSeen; // scenes and groups the latest scan looked into
+	std::set<std::string> m_audioInputsSeen; // inputs the latest scan asked about
+	std::vector<std::string> m_audioOrder;   // inputs with audio, in the order they were asked about
+	std::map<std::string, std::pair<bool, bool>> m_audioMuted;  // input with audio -> (muted, global)
 
 	std::thread m_thread;
 	std::mutex m_handleMutex;  // guards the handles below and serializes sends

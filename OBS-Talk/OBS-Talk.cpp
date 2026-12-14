@@ -20,6 +20,7 @@
 #include "Version.h"
 
 #include <commctrl.h>
+#include <algorithm>
 #include <map>
 #include <memory>
 #include <optional>
@@ -44,6 +45,7 @@
 // WM_APP + 10 is Updater::WM_APP_UPDATE_CHECKED.
 #define WM_APP_CONFIRM_STOP         (WM_APP + 11)   // lParam is a heap-allocated PendingStop; posted so the question is asked outside the CLIPS run
 #define WM_APP_SHOW_MAIN_WINDOW     (WM_APP + 12)   // no payload; posted by (app-action "show-main-window") so it runs outside the CLIPS run
+#define WM_APP_OBS_AUDIO_SOURCES    (WM_APP + 13)   // lParam is a heap-allocated AudioSourcesUpdate
 
 constexpr UINT_PTR ObsStatusTimer = 1;
 
@@ -68,6 +70,16 @@ std::optional<bool> g_recordingActive;
 std::optional<bool> g_streamingActive;
 // Outputs ("record", "stream") whose stop is waiting for the user's Yes/No, so a repeated stop does not ask twice.
 std::set<std::string> g_stopsAwaitingConfirm;
+// The audio sources of the current scene from the last scan of OBS; empty while not connected.
+std::wstring g_audioScene;
+std::vector<ObsWebSocket::AudioSource> g_audioSources;
+
+// The audio sources of a scene, posted by the ObsWebSocket worker thread.
+struct AudioSourcesUpdate
+{
+    std::wstring scene;
+    std::vector<ObsWebSocket::AudioSource> sources;
+};
 
 // A stop of recording or streaming waiting for the user to confirm it.
 struct PendingStop
@@ -120,6 +132,83 @@ static bool SendObsRequest(const std::string& requestType, const std::string& js
     if (sent && toast && Toast::IsEnabled())
         g_pendingToasts[requestId] = Toast::CommandText(requestType, jsonData);
     return sent;
+}
+
+// Gives the CLIPS rules the audio sources of the current scene, so they can be muted and unmuted by name:
+// (obs-audio-source "OBS input name" "spoken name") for each spoken name and (obs-audio-mute "OBS input name" on|off).
+// The spoken name is the OBS name normalized like heard speech, also with its numbers in words; the audio devices OBS
+// creates by default get easier names too. A spoken name used by two sources belongs to the first one.
+static void PublishAudioSources(const std::wstring& scene, const std::vector<ObsWebSocket::AudioSource>& sources)
+{
+    static const std::pair<const wchar_t*, std::vector<const wchar_t*>> kAliases[] = {
+        { L"mic aux",       { L"mic", L"microphone" } },
+        { L"desktop audio", { L"desktop", L"desktop sound" } },
+    };
+
+    bool listChanged = scene != g_audioScene || sources.size() != g_audioSources.size();
+    for (const auto& s : sources)
+    {
+        const auto old = std::find_if(g_audioSources.begin(), g_audioSources.end(),
+            [&](const ObsWebSocket::AudioSource& o) { return o.name == s.name; });
+        if (old == g_audioSources.end())
+            listChanged = true;
+        else if (old->muted != s.muted)
+        {
+            LOG_INFO(L"Audio source \"" + s.name + L"\" is now " + (s.muted ? L"muted" : L"unmuted"));
+            StatusWindow::AddEvent(L"OBS", L"Audio source \"" + s.name + L"\" " + (s.muted ? L"muted" : L"unmuted"));
+        }
+    }
+    g_audioScene = scene;
+    g_audioSources = sources;
+
+    std::vector<std::wstring> sourceFacts, muteFacts;
+    std::map<std::wstring, std::wstring> owners;  // spoken name -> OBS input name
+    auto addName = [&](const std::wstring& spoken, const std::wstring& source)
+    {
+        const auto [it, added] = owners.emplace(spoken, source);
+        if (!added)
+        {
+            if (it->second != source)
+                LOG_WARN(L"The spoken name \"" + spoken + L"\" of audio source \"" + source + L"\" is also a name of \"" +
+                         it->second + L"\"; saying it mutes or unmutes \"" + it->second + L"\"");
+            return;
+        }
+        sourceFacts.push_back(L"(obs-audio-source " + ClipsEngine::StringLiteral(source) + L" " + ClipsEngine::StringLiteral(spoken) + L")");
+    };
+    std::wstring list;
+    for (const auto& s : sources)
+    {
+        muteFacts.push_back(L"(obs-audio-mute " + ClipsEngine::StringLiteral(s.name) + (s.muted ? L" on)" : L" off)"));
+        list += (list.empty() ? L"" : L", ") + s.name + (s.muted ? L" (muted)" : L"");
+        const std::wstring spoken = ClipsEngine::NormalizePhrase(s.name);
+        if (spoken.empty())
+        {
+            LOG_WARN(L"The audio source \"" + s.name + L"\" has no letters or digits in its name; it cannot be said");
+            continue;
+        }
+        addName(spoken, s.name);
+        addName(SceneNames::NumbersInWords(spoken), s.name);
+    }
+    for (const auto& s : sources)
+        for (const auto& [name, aliases] : kAliases)
+            if (ClipsEngine::NormalizePhrase(s.name) == name)
+                for (const wchar_t* alias : aliases)
+                    if (!owners.count(alias))
+                        addName(alias, s.name);
+
+    if (listChanged)
+    {
+        LOG_INFO(L"Giving the rules " + std::to_wstring(sourceFacts.size()) + L" spoken name(s) for " +
+                 std::to_wstring(sources.size()) + L" audio source(s) of scene \"" + scene + L"\"");
+        StatusWindow::AddEvent(L"OBS", L"Audio sources in scene \"" + scene + L"\": " +
+                               (list.empty() ? std::wstring(L"none") : list));
+    }
+    StatusWindow::SetValue(L"Audio", L"Sources", std::to_wstring(sources.size()) + L" in \"" + scene + L"\"" +
+                           (list.empty() ? L"" : L": " + list), true);
+    StatusWindow::SetValue(L"Audio", L"Mute by name", std::to_wstring(sourceFacts.size()) + L" spoken name(s) for " +
+                           std::to_wstring(sources.size()) + L" source(s)", true);
+    ClipsEngine::SetStateFacts(L"obs-audio-mute", muteFacts);
+    ClipsEngine::SetStateFacts(L"obs-audio-source", sourceFacts);
 }
 
 // The output ("record" or "stream") a request would stop, or nullptr when it stops nothing. Toggles stop only while
@@ -441,6 +530,16 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
                 delete payload;
             }
         };
+        g_obs.OnAudioSources = [hWnd](const std::wstring& sceneName, const std::vector<ObsWebSocket::AudioSource>& sources)
+        {
+            if (g_closing) return;
+            auto payload = new AudioSourcesUpdate{ sceneName, sources };
+            if (!PostMessageW(hWnd, WM_APP_OBS_AUDIO_SOURCES, 0, (LPARAM)payload))
+            {
+                LOG_WARN(L"Posting the audio sources to the main window failed: " + Logger::Win32Error(GetLastError()));
+                delete payload;
+            }
+        };
         SetToastCheck(hWnd, Toast::IsEnabled());
         StatusWindow::SetValue(L"Toast", L"Command toasts", Toast::IsEnabled() ? L"On" : L"Off");
         SceneNames::SetSceneListRequester([] { return g_obs.GetSceneList(); });
@@ -514,6 +613,15 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
             StatusWindow::AddEvent(L"Speech", L"Microphone changed to " + AudioSettings::InputDeviceName());
             g_speech.SetInputDevice(endpointId);
         });
+        g_speech.SetNoiseReduction(AudioSettings::NoiseReductionMethod(), AudioSettings::NoiseReductionStrength());
+        StatusWindow::SetValue(L"Speech", L"Noise reduction",
+                               NoiseReduction::Describe(AudioSettings::NoiseReductionMethod(), AudioSettings::NoiseReductionStrength()));
+        AudioSettings::SetOnNoiseReductionChanged([](NoiseReduction::Method method, NoiseReduction::Strength strength)
+        {
+            StatusWindow::SetValue(L"Speech", L"Noise reduction", NoiseReduction::Describe(method, strength));
+            StatusWindow::AddEvent(L"Speech", L"Noise reduction changed to " + NoiseReduction::Describe(method, strength));
+            g_speech.SetNoiseReduction(method, strength);
+        });
         // The speech-command phrases in the CLIPS rules become the recognizer's command grammar.
         ClipsEngine::SetCommandPhrasesHandler([](const std::vector<std::wstring>& phrases) { g_speech.SetCommandPhrases(phrases); });
         g_speech.Start();
@@ -555,6 +663,15 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
             StatusWindow::SetValue(L"Scenes", L"Current scene", L"\"" + *scene + L"\"", true);
             StatusWindow::AddEvent(L"OBS", L"Current scene: \"" + *scene + L"\"");
             ClipsEngine::SetStateFact(L"obs-current-scene", L"(obs-current-scene " + ClipsEngine::StringLiteral(*scene) + L")");
+        }
+        break;
+    case WM_APP_OBS_AUDIO_SOURCES:
+        {
+            std::unique_ptr<AudioSourcesUpdate> update(reinterpret_cast<AudioSourcesUpdate*>(lParam));
+            if (ObsConnection::CurrentState() == ObsWebSocket::ConnectionState::Connected)
+                PublishAudioSources(update->scene, update->sources);
+            else
+                LOG_DEBUG(L"Ignored the audio sources of scene \"" + update->scene + L"\": not connected to OBS");
         }
         break;
     case WM_APP_OBS_REQUEST_DONE:
@@ -849,9 +966,15 @@ void UpdateConnectionUi(HWND hWnd)
         ClipsEngine::SetStateFact(L"obs-recording", L"");
         ClipsEngine::SetStateFact(L"obs-streaming", L"");
         ClipsEngine::SetStateFact(L"obs-current-scene", L"");
+        g_audioScene.clear();
+        g_audioSources.clear();
+        ClipsEngine::SetStateFact(L"obs-audio-source", L"");
+        ClipsEngine::SetStateFact(L"obs-audio-mute", L"");
         StatusWindow::SetValue(L"OBS", L"Recording", L"Unknown (not connected)");
         StatusWindow::SetValue(L"OBS", L"Streaming", L"Unknown (not connected)");
         StatusWindow::SetValue(L"Scenes", L"Current scene", L"Unknown (not connected)");
+        StatusWindow::SetValue(L"Audio", L"Sources", L"Unknown (not connected)");
+        StatusWindow::SetValue(L"Audio", L"Mute by name", L"Waiting for the audio sources from OBS");
     }
 }
 

@@ -236,6 +236,15 @@ std::wstring CommandText(const std::string& requestType, const std::string& json
 			return kCheckMark + (L"Scene: " + FromUtf8(data["sceneName"].get<std::string>()));
 		return kCheckMark + std::wstring(L"Scene Changed");
 	}
+	if (requestType == "SetInputMute")
+	{
+		const nlohmann::json data = nlohmann::json::parse(jsonData, nullptr, false);
+		const bool muted = data.is_object() && data.contains("inputMuted") && data["inputMuted"].is_boolean() &&
+			data["inputMuted"].get<bool>();
+		if (data.is_object() && data.contains("inputName") && data["inputName"].is_string())
+			return kCheckMark + ((muted ? L"Muted: " : L"Unmuted: ") + FromUtf8(data["inputName"].get<std::string>()));
+		return kCheckMark + std::wstring(muted ? L"Audio Muted" : L"Audio Unmuted");
+	}
 	return kCheckMark + SplitWords(requestType);
 }
 

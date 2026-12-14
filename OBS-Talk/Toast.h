@@ -21,7 +21,8 @@ namespace Toast
 	bool SetEnabled(bool enabled);
 
 	// The short toast text for an OBS request sent by a command, e.g. a check mark and "Recording Started" for
-	// StartRecord or "Scene: Game" for SetCurrentProgramScene. Add the text of new request types here.
+	// StartRecord, "Scene: Game" for SetCurrentProgramScene or "Muted: Mic/Aux" for SetInputMute. Add the text of new
+	// request types here.
 	std::wstring CommandText(const std::string& requestType, const std::string& jsonData);
 
 	// Shows 'text' (keep it to a few words) for kDurationMs with a beep, replacing a toast that is still showing.
