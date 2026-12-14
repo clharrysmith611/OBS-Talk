@@ -32,13 +32,13 @@ IDI_ARTWORK             ICON                    "..\\OBS-Talk\\OBS-Talk.ico"
 // One window with three pages of controls (options, progress, finish); InstallerApp.cpp shows the
 // controls of the current page. The banner on the left is drawn in DrawBanner.
 
-IDD_INSTALLER DIALOGEX 0, 0, 340, 204
+IDD_INSTALLER DIALOGEX 0, 0, 340, 224
 STYLE DS_SETFONT | DS_CENTER | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
 EXSTYLE WS_EX_APPWINDOW
 CAPTION "OBS-Talk Installer"
 FONT 9, "Segoe UI", 400, 0, 0x1
 BEGIN
-	CONTROL         "",IDC_BANNER,"Static",SS_OWNERDRAW,0,0,100,176
+	CONTROL         "",IDC_BANNER,"Static",SS_OWNERDRAW,0,0,100,196
 	LTEXT           "Install OBS-Talk",IDC_TITLE,110,10,222,14,SS_NOPREFIX
 
 	// Options page
@@ -52,6 +52,7 @@ BEGIN
 	AUTOCHECKBOX    "Create a &desktop shortcut",IDC_OPT_DESKTOP,110,130,222,10,WS_GROUP
 	AUTOCHECKBOX    "Add to the &Start menu",IDC_OPT_STARTMENU,110,143,222,10
 	AUTOCHECKBOX    "Start OBS-Talk &when I sign in to Windows",IDC_OPT_STARTUP,110,156,222,10
+	CONTROL         "OBS-Talk is provided ""as is"", without warranty of any kind. By installing it you accept the <a id=""license"">MIT License</a>.",IDC_OPT_LICENSE,"SysLink",WS_TABSTOP,110,172,222,18
 
 	// Progress page
 	LTEXT           "",IDC_PROG_STATUS,110,44,222,10,SS_NOPREFIX
@@ -63,12 +64,12 @@ BEGIN
 	AUTOCHECKBOX    "&Run OBS-Talk now",IDC_FIN_RUN,110,122,222,10,WS_GROUP
 
 	// Button bar
-	CONTROL         "",IDC_SEPARATOR,"Static",SS_ETCHEDHORZ,0,176,340,1
-	LTEXT           "",IDC_FOOTER,8,186,150,8,SS_NOPREFIX | WS_DISABLED
+	CONTROL         "",IDC_SEPARATOR,"Static",SS_ETCHEDHORZ,0,196,340,1
+	LTEXT           "",IDC_FOOTER,8,206,150,8,SS_NOPREFIX | WS_DISABLED
 	// Shown on the options page only when OBS-Talk is already installed.
-	PUSHBUTTON      "&Uninstall",IDC_OPT_UNINSTALL,168,184,52,14,WS_GROUP | NOT WS_VISIBLE
-	DEFPUSHBUTTON   "&Install",IDOK,224,184,52,14,WS_GROUP
-	PUSHBUTTON      "Cancel",IDCANCEL,280,184,52,14
+	PUSHBUTTON      "&Uninstall",IDC_OPT_UNINSTALL,168,204,52,14,WS_GROUP | NOT WS_VISIBLE
+	DEFPUSHBUTTON   "&Install",IDOK,224,204,52,14,WS_GROUP
+	PUSHBUTTON      "Cancel",IDCANCEL,280,204,52,14
 END
 
 #ifndef APSTUDIO_INVOKED

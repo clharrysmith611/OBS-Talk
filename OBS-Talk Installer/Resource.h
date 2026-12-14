@@ -25,6 +25,7 @@
 #define IDC_SEPARATOR           1017
 #define IDC_FOOTER              1018
 #define IDC_OPT_UNINSTALL       1019
+#define IDC_OPT_LICENSE         1020
 
 #ifndef IDC_STATIC
 #define IDC_STATIC              -1
@@ -35,7 +36,7 @@
 #define _APS_NO_MFC                 1
 #define _APS_NEXT_RESOURCE_VALUE    104
 #define _APS_NEXT_COMMAND_VALUE     40001
-#define _APS_NEXT_CONTROL_VALUE     1020
+#define _APS_NEXT_CONTROL_VALUE     1021
 #define _APS_NEXT_SYMED_VALUE       101
 #endif
 #endif

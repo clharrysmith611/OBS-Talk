@@ -10,6 +10,7 @@
 #include "framework.h"
 #include "Resource.h"
 #include "InstallerVersion.h"
+#include "Version.h"
 #include "GitHubRelease.h"
 #include "Log.h"
 #include "Setup.h"
@@ -96,7 +97,7 @@ namespace
 	App g;
 
 	constexpr int kOptionsControls[] = { IDC_OPT_INTRO, IDC_OPT_VERSION, IDC_OPT_EXISTING, IDC_OPT_FOLDER_LABEL,
-		IDC_OPT_FOLDER, IDC_OPT_BROWSE, IDC_OPT_DEFAULT, IDC_OPT_DESKTOP, IDC_OPT_STARTMENU, IDC_OPT_STARTUP };
+		IDC_OPT_FOLDER, IDC_OPT_BROWSE, IDC_OPT_DEFAULT, IDC_OPT_DESKTOP, IDC_OPT_STARTMENU, IDC_OPT_STARTUP, IDC_OPT_LICENSE };
 	constexpr int kProgressControls[] = { IDC_PROG_STATUS, IDC_PROGRESS, IDC_PROG_DETAIL };
 	constexpr int kFinishControls[] = { IDC_FIN_TEXT, IDC_FIN_RUN };
 
@@ -772,6 +773,14 @@ namespace
 			{
 				LOG_INFO(L"User chose the default install folder");
 				SetDlgItemTextW(dlg, IDC_OPT_FOLDER, Setup::DefaultInstallFolder().c_str());
+				return TRUE;
+			}
+			if (hdr->idFrom == IDC_OPT_LICENSE)
+			{
+				const std::wstring url = L"https://github.com/" + FromUtf8(OBSTALK_GITHUB_OWNER) + L"/" +
+					FromUtf8(OBSTALK_GITHUB_REPO) + L"/blob/main/LICENSE";
+				LOG_INFO(L"Opening the license " + url);
+				ShellExecuteW(dlg, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 				return TRUE;
 			}
 			if (hdr->idFrom == IDC_OPT_VERSION)

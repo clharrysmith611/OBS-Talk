@@ -37,6 +37,8 @@ OBS-Talk is a small Windows app. It listens to your microphone with Windows spee
 
 The installer always downloads the newest `OBS-Talk.exe` and checks it against its SHA-256 checksum. Run the installer again to repair, update, move or uninstall OBS-Talk. You can also uninstall it from **Windows Settings > Apps > Installed apps**.
 
+OBS-Talk is provided **"as is", without warranty of any kind**. By installing or using it you accept the [MIT License](LICENSE).
+
 ## Quick start
 
 1. Start OBS-Talk. It turns on the OBS WebSocket server, starts OBS if it is not running and connects. **Connected to OBS at 127.0.0.1:4455** in the status bar means it is ready.

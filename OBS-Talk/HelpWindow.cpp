@@ -993,6 +993,7 @@ The installer installs OBS-Talk for your Windows user only, so it does not need 
 - a Start menu shortcut,
 - starting OBS-Talk when you sign in to Windows,
 - running OBS-Talk as soon as the installer finishes (**Run OBS-Talk now**).
+OBS-Talk is provided "as is", without warranty of any kind. By installing it you accept the MIT License (see [[Open-Source Software]]).
 OBS-Talk needs OBS Studio 28 or later (https://obsproject.com) and Windows speech recognition, which is part of Windows.
 )HELP", nullptr },
 
