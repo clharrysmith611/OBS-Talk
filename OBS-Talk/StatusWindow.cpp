@@ -61,6 +61,8 @@ namespace
 		{ L"Video",  L"Sources",         L"Unknown (not connected)" },
 		{ L"Video",  L"Adjust by name",  L"Waiting for the video sources from OBS" },
 		{ L"Video",  L"Last adjustment", L"(none)" },
+		{ L"Browser", L"State",          L"Unknown (not connected)" },
+		{ L"Browser", L"Last action",    L"(none)" },
 		{ L"Toast",  L"Command toasts",  L"Off" },
 		{ L"Toast",  L"Last toast",      L"(none)" },
 		{ L"CLIPS",  L"Engine",          L"" },

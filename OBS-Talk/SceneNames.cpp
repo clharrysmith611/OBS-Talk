@@ -1,4 +1,4 @@
-// SceneNames.cpp : The Scenes > Spoken Names window and the "scenes" and "sources" sections of Settings.json.
+// SceneNames.cpp : The Settings > Spoken Names window and the "scenes" and "sources" sections of Settings.json.
 // The window lists the scenes reported by OBS (GetSceneList) as a tree in a scrolling panel: an expand button, the
 // OBS scene name and an edit box for its spoken names (separated by commas). Expanding a scene shows its sources
 // (ObsWebSocket::OnSceneSources), indented, each with its own edit box.

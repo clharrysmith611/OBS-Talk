@@ -57,6 +57,9 @@
     <ClInclude Include="AudioSettings.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="BrowserSource.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="ClipsEngine.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -105,6 +108,9 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="AudioSettings.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="BrowserSource.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="ClipsEngine.cpp">

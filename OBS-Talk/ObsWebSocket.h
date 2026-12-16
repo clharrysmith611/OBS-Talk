@@ -64,6 +64,9 @@ public:
 	std::function<void(const std::map<std::wstring, std::vector<SceneSource>>& sources)> OnSceneSources;
 	// A source in a scene or group was enabled (shown) or disabled (hidden): the SceneItemEnableStateChanged event.
 	std::function<void(const std::wstring& sceneName, long long itemId, bool enabled)> OnSceneItemEnabled;
+	// An input was created, removed or renamed: the InputCreated, InputRemoved and InputNameChanged events (eventType).
+	// inputName is the old name of a renamed input and newInputName its new name (empty for the other events).
+	std::function<void(const std::string& eventType, const std::wstring& inputName, const std::wstring& newInputName)> OnInputChanged;
 
 	struct AudioSource
 	{

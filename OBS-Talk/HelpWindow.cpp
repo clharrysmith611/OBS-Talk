@@ -116,6 +116,7 @@ Step-by-step guides for common jobs:
 - [[Showing and Hiding Sources by Voice]]: enable and disable a camera, overlay or any other source of the current scene.
 - [[Playing Videos and Sounds by Voice]]: play, pause and stop the videos and sounds of the current scene.
 - [[Adjusting Video by Voice]]: make a camera, video or picture brighter, darker, more colorful and more, and put it back.
+- [[Showing a Web Page by Voice]]: open Google on top of the scene, use it, and close it again.
 - [[Adding Your Own Voice Command]]: make OBS do something new when you say a phrase.
 - [[Changing What a Command Does]]: change, add or remove phrases and actions.
 - [[Testing Rules Without Speaking]]: try rules from the CLIPS Console.
@@ -128,7 +129,7 @@ Step-by-step guides for common jobs:
 2. If you can, close OBS before you start OBS-Talk the first time. OBS-Talk writes the OBS WebSocket settings first and then starts OBS, so OBS loads them.
 3. Wait for **Connected to OBS** in the status bar of the main window. If it asks you to close and reopen OBS, do that; OBS-Talk connects by itself. See [[Connection Messages]].
 4. The first time OBS-Talk starts, the **Microphone** window opens by itself (later, open it with **Settings > Microphone...**). Choose your microphone, watch the **Input level** meter move as you speak and click **Save**. See [[Microphone]].
-5. Optional: open **Scenes > Spoken Names...** and give your scenes and sources names that are easy to say. See [[Spoken Names]].
+5. Optional: open **Settings > Spoken Names...** and give your scenes and sources names that are easy to say. See [[Spoken Names]].
 6. Optional: turn on **View > Toast Successful Commands**. See [[Command Toasts]].
 7. Try it: say "OBS start recording", then "OBS stop recording".
 8. If nothing happens, open **View > Show Status** and look at **Last heard**. See [[OBS-Talk Does Not Hear Me]].
@@ -153,7 +154,7 @@ Step-by-step guides for common jobs:
 
 	{ 1, L"Switching Scenes by Voice", LR"HELP(
 1. Make sure OBS-Talk is connected to OBS. It reads the list of scenes from OBS as soon as it connects and again whenever you add, rename or remove scenes.
-2. Open **Scenes > Spoken Names...**. Each OBS scene is listed with a box for its spoken names.
+2. Open **Settings > Spoken Names...**. Each OBS scene is listed with a box for its spoken names.
 3. Type the names you want to say, separated by commas, for example `opening scene, intro`. Leave a box empty to use the scene's own OBS name. Each spoken name can belong to only one scene.
 4. Click **Save**.
 5. Say **"OBS switch to"** followed by a spoken name, for example **"OBS switch to intro"**. Other starting words work too: "go to", "change to", "cut to", "show" and more. See [[Scene Commands]].
@@ -167,7 +168,7 @@ Step-by-step guides for common jobs:
 3. Say **"OBS mute"** and the name, for example **"OBS mute mic"**. The source is muted in OBS, and with toasts on **Muted: Mic/Aux** appears.
 4. Say **"OBS unmute"** and the name, for example **"OBS unmute mic"**, to hear it again.
 5. To see every source and phrase OBS-Talk is listening for right now, open [[Your Speech Commands Right Now]].
-> **Tip:** A source with a long or hard-to-say name is easier to use with a short spoken name. Open **Scenes > Spoken Names...**, click the arrow next to a scene to show its sources, and type a name such as `voice` next to the source. It works as soon as you click **Save**.
+> **Tip:** A source with a long or hard-to-say name is easier to use with a short spoken name. Open **Settings > Spoken Names...**, click the arrow next to a scene to show its sources, and type a name such as `voice` next to the source. It works as soon as you click **Save**.
 > **Note:** Only sources in the current scene (and the global audio devices from OBS **Settings > Audio**) can be muted by voice. Switch to the scene first. See [[Audio Commands]].
 )HELP", nullptr },
 
@@ -198,6 +199,14 @@ Step-by-step guides for common jobs:
 5. Say **"OBS reset brightness of camera"** to put only the brightness back to its default, or **"OBS reset camera"** to put every video setting of the camera back.
 6. To see every video source, setting and phrase OBS-Talk is listening for right now, open [[Your Speech Commands Right Now]].
 > **Note:** A camera's own settings (the ones in **Configure Video** in its properties in OBS) are changed in the camera itself. Videos, pictures and cameras without a setting get the filter **OBS-Talk Color Correction** or **OBS-Talk Sharpen** instead. See [[Video Commands]].
+)HELP", nullptr },
+	{ 1, L"Showing a Web Page by Voice", LR"HELP(
+1. Switch OBS to the scene where the page should appear.
+2. Say **"OBS open browser"** (or **"OBS open google"**). Google appears on top of the scene, filling the canvas, and the OBS **Interact** window opens for it. With toasts on, **Browser Opened** appears.
+3. Click in the **Interact** window and use the page as usual: search, click links, scroll with the mouse wheel. Your viewers see the page without scroll bars.
+4. Say **"OBS open browser"** again if you closed the **Interact** window and need it back. No second browser is added.
+5. Say **"OBS close browser"** (or **"OBS close google"**) when you are done. The page and its **Interact** window disappear, and with toasts on, **Browser Closed** appears.
+> **Note:** The browser is added to the scene OBS is showing at that moment. See [[Browser Commands]].
 )HELP", nullptr },
 	{ 1, L"Adding Your Own Voice Command", LR"HELP(
 This example adds **"OBS pause recording"** and **"OBS resume recording"**. The same steps work for anything obs-websocket can do: muting an input, starting the replay buffer, saving a replay and more.
@@ -305,6 +314,7 @@ Every command is the wake word **"OBS"** followed by a phrase, for example **"OB
 - [[Source Commands]]: enable (show) and disable (hide) a source of the current scene by name.
 - [[Media Commands]]: play, pause, stop and restart a video, sound or slide show of the current scene by name, and stop or pause all of them.
 - [[Video Commands]]: increase, decrease and reset the brightness, contrast, hue, saturation, white balance, exposure and other video settings of a camera, video or picture of the current scene by name.
+- [[Browser Commands]]: open a web browser (Google) on top of the current scene, ready to use with the mouse and keyboard, and close it again.
 - [[Window Commands]]: bring the OBS-Talk window to the front.
 - [[Your Speech Commands Right Now]]: every phrase your current rules listen for, read live from the rules engine.
 - [[Tips for Reliable Recognition]]: get better results.
@@ -613,6 +623,31 @@ Say **"OBS"**, an increase, decrease or reset word, a video setting and the name
 > **Tip:** [[Your Speech Commands Right Now]] lists every video source, its settings and spoken names OBS-Talk is listening for at the moment.
 )HELP", nullptr },
 
+	{ 1, L"Browser Commands", LR"HELP(
+Say **"OBS"** and then one of these phrases.
+## Open the browser
+Adds a **Browser** source named **OBS-Talk Browser** to the scene OBS is showing, as the top source, so it covers the scene. It shows https://www.google.com at the size of the OBS canvas (**Settings > Video > Base (Canvas) Resolution**) and is fitted to the canvas. Then the OBS **Interact** window opens for it, so you can click, type and scroll in the page.
+- open browser
+- open the browser
+- open google
+Only one browser is open at a time. If it is already open (in any scene), no second one is added; its **Interact** window is shown again instead.
+## Close the browser
+Removes the **OBS-Talk Browser** source from OBS (from every scene it is in). Its **Interact** window closes with it.
+- close browser
+- close the browser
+- close google
+## Messages
+- "Opening the browser" / "Closing the browser": OBS-Talk sent the requests to OBS. The result shows in the **Browser** rows and the Activity list of the [[Status Window]], and with toasts on, **Browser Opened** or **Browser Closed** appears.
+- "Cannot open the browser: ..." / "Cannot close the browser: ...": OBS is not connected, or the browser is still being opened or closed. Wait a moment and say it again.
+- **The browser is already open; showing its Interact window** and **The browser is not open** (in the Status window) mean there was nothing to add or remove.
+## Notes
+- The page scrolls with the mouse wheel and the keyboard in the **Interact** window, but shows no scroll bars on stream. This is the **Custom CSS** in the source's properties; you can change it there while it is open.
+- To change the page, type another address in Google in the **Interact** window, or change the **URL** in the source's properties.
+- The browser is meant to come and go: closing it removes the source and anything you changed in its properties. Do not use the name **OBS-Talk Browser** for a source of your own, or "OBS close browser" removes it.
+- You can also remove the source in OBS yourself; the **Browser > State** row of the [[Status Window]] follows it.
+See [[Showing a Web Page by Voice]].
+)HELP", nullptr },
+
 	{ 1, L"Window Commands", LR"HELP(
 Say **"OBS"** and then one of these phrases.
 ## Bring OBS-Talk to the front (talk)
@@ -696,9 +731,8 @@ See [[Menu Reference]] for the menus.
 ## Settings
 - **Microphone...** chooses the microphone OBS-Talk listens to and its noise reduction. See [[Microphone]] and [[Noise Reduction]].
 - **CLIPS Rules...** opens the [[CLIPS Rules Window]], where you view and change the rules behind the speech commands.
-- **Exit** closes OBS-Talk. If the CLIPS Rules window or Spoken Names has unsaved changes, it asks whether to save them first.
-## Scenes
 - **Spoken Names...** sets the names you say for each OBS scene and for the sources in it. See [[Spoken Names]].
+- **Exit** closes OBS-Talk. If the CLIPS Rules window or Spoken Names has unsaved changes, it asks whether to save them first.
 ## View
 - **Show Status** shows or hides the [[Status Window]]. A check mark means it is shown.
 - **Toast Successful Commands** turns the on-screen confirmations on or off. A check mark means they are on. See [[Command Toasts]].
@@ -779,7 +813,7 @@ If the selected noise reduction cannot start, OBS-Talk listens to the microphone
 )HELP", nullptr },
 
 	{ 1, L"Spoken Names", LR"HELP(
-Open it with **Scenes > Spoken Names...**. It lists the scenes in OBS as a tree, with a box for the names you say for each scene and for each source in it. OBS-Talk must be connected to OBS to list them.
+Open it with **Settings > Spoken Names...**. It lists the scenes in OBS as a tree, with a box for the names you say for each scene and for each source in it. OBS-Talk must be connected to OBS to list them.
 ## Scenes and their sources
 - Each scene has an arrow next to it. Click the arrow (or double-click the scene's name) to show its sources below it; click again to hide them. With the keyboard, Tab to the arrow and press Space.
 - Each source has its own box, indented under its scene. A group is shown as "Name (group)" with its sources indented below it. Scenes placed inside another scene are not repeated as sources.
@@ -826,6 +860,9 @@ Open it with **View > Show Status**. It stays on top of other windows, so you ca
 - **Sources**: the sources with video in the current scene, each with where its settings are changed (camera or filters) and how many settings it has. See [[Video Commands]].
 - **Adjust by name**: how many spoken source names the increase, decrease and reset commands listen for.
 - **Last adjustment**: the last setting changed and its new value, or why it could not be changed.
+## Browser
+- **State**: whether the OBS-Talk browser is open (and in which scene and size, when OBS-Talk opened it), closed or unknown. See [[Browser Commands]].
+- **Last action**: the last open or close of the browser and its result, or why it could not be done.
 ## Toast
 - **Command toasts**, **Last toast**: whether toasts are on and the last one shown.
 ## CLIPS
@@ -1004,6 +1041,7 @@ See [[Facts and Functions Reference]] for what OBS-Talk provides, and the CLIPS 
 - `(obs-media-action-json ?source "PLAY")` (in the default rules) returns the data of a `TriggerMediaInputAction` request for that media source and action: `PLAY`, `PAUSE`, `STOP`, `RESTART`, `NEXT` or `PREVIOUS` (next and previous file of a VLC playlist or slide show). For example: `(obs-request "TriggerMediaInputAction" (obs-media-action-json "Slides" "NEXT"))`.
 - `(video-adjust "Source" brightness increase)` changes a video setting of a source of the current scene: `increase` or `decrease` by 5% of its full range, or `reset` to its default (setting `all` with `reset` resets every setting). Cameras are changed in the camera, other sources with the OBS-Talk filters. Returns TRUE when the change was started and FALSE when OBS is not connected or the source does not have that setting; the result shows in the **Video > Last adjustment** row of the [[Status Window]]. See [[Video Commands]].
 - `(app-action "show-main-window")` restores the OBS-Talk main window, brings it to the front and gives it the keyboard focus. Returns TRUE when OBS-Talk accepted the action and FALSE for an unknown action. See [[Window Commands]].
+- `(app-action "open-browser")` adds the browser source **OBS-Talk Browser** (Google, the size of the canvas) to the current scene on top and opens its **Interact** window; when it is already open, it only shows that window again. `(app-action "close-browser")` removes it from OBS. Both return TRUE when started and FALSE when OBS is not connected or an open or close is still in progress; the result shows in the **Browser** rows of the [[Status Window]]. See [[Browser Commands]].
 The requests and their data are listed in the obs-websocket protocol: https://github.com/obsproject/obs-websocket/blob/master/docs/generated/protocol.md
 ## Built-in rules
 - Speech: `speech-to-command`, `speech-not-a-command`, `command-not-handled`.
@@ -1017,6 +1055,7 @@ The requests and their data are listed in the obs-websocket protocol: https://gi
 
 
 
+- Browser: `open-browser`, `close-browser` (phrases in the deffacts `browser-speech-commands`).
 - Window: `talk` (phrases in the deffacts `window-speech-commands`).
 )HELP", nullptr },
 
@@ -1352,7 +1391,7 @@ Inside a line: `**bold**`, a pair of backquotes for code, `[[Topic Title]]` or `
 			const auto groups = Group(rows);
 			for (const auto& [command, phrases] : groups)
 				m += L"- **" + Escape(command) + L"**: " + QuotedList(phrases) + L"\n";
-			m += L"Commands with their own rules are described in [[Recording Commands]], [[Streaming Commands]], [[Media Commands]] and [[Window Commands]]; the others come from your own rules.\n";
+			m += L"Commands with their own rules are described in [[Recording Commands]], [[Streaming Commands]], [[Media Commands]], [[Browser Commands]] and [[Window Commands]]; the others come from your own rules.\n";
 		}
 
 		m += L"## Scenes\n";

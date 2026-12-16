@@ -588,6 +588,9 @@ void ObsWebSocket::HandleMessage(const json& msg, const std::string& password)
 				LOG_DEBUG("OBS event " + eventType + " for input \"" + input + "\"");
 			if (eventType != "InputCreated")
 				StartSourceScan("an input was removed or renamed");
+			if (OnInputChanged)
+				OnInputChanged(eventType, Utf8ToWide(input),
+							   eventType == "InputNameChanged" ? Utf8ToWide(StringMember(data, "inputName")) : std::wstring());
 		}
 		else if (eventType == "InputVolumeChanged")
 		{

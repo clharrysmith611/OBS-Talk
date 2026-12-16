@@ -8,7 +8,7 @@
 
 #include "ObsWebSocket.h"
 
-// Spoken names for OBS scenes and sources: the Scenes > Spoken Names window and its settings.
+// Spoken names for OBS scenes and sources: the Settings > Spoken Names window and its settings.
 // The window lists the scenes in OBS as a tree: each scene can be expanded to show its sources. Next to every scene
 // and source is a box where the user types the name(s) they will say to refer to it in voice commands, separated by
 // commas (e.g. "opening scene, first scene"). A scene or source without spoken names uses its OBS name. A source in

@@ -11,8 +11,8 @@
 
 #define OBSTALK_VERSION_MAJOR 1
 #define OBSTALK_VERSION_MINOR 0
-#define OBSTALK_VERSION_PATCH 18
-#define OBSTALK_VERSION_STRING "1.0.18"
+#define OBSTALK_VERSION_PATCH 19
+#define OBSTALK_VERSION_STRING "1.0.19"
 
 // GitHub repository that publishes OBS-Talk releases; the updater checks its latest release.
 #define OBSTALK_GITHUB_OWNER "clharrysmith611"

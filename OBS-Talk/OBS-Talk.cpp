@@ -6,6 +6,7 @@
 
 #include "framework.h"
 #include "OBS-Talk.h"
+#include "BrowserSource.h"
 #include "Logger.h"
 #include "ObsWebSocket.h"
 #include "ClipsEngine.h"
@@ -51,6 +52,7 @@
 #define WM_APP_OBS_SCENE_ITEM_ENABLED (WM_APP + 15) // lParam is a heap-allocated SceneItemEnabledUpdate
 #define WM_APP_OBS_MEDIA_SOURCES    (WM_APP + 16)   // lParam is a heap-allocated MediaSourcesUpdate
 // WM_APP + 17 is VideoSettings::WM_APP_VIDEO_TASK.
+// WM_APP + 18 is BrowserSource::WM_APP_BROWSER_TASK.
 
 constexpr UINT_PTR ObsStatusTimer = 1;
 
@@ -163,7 +165,7 @@ static bool SendObsRequest(const std::string& requestType, const std::string& js
 
 // Gives the CLIPS rules the audio sources of the current scene, so they can be muted and unmuted by name:
 // (obs-audio-source "OBS input name" "spoken name") for each spoken name and (obs-audio-mute "OBS input name" on|off).
-// The spoken names of a source in a scene are its names in Scenes > Spoken Names (its OBS name when none are set; the
+// The spoken names of a source in a scene are its names in Settings > Spoken Names (its OBS name when none are set; the
 // global audio devices are in no scene, so they always use their OBS name), normalized like heard speech, also with
 // their numbers in words; the audio devices OBS creates by default get easier names too while they have no spoken
 // names. A spoken name used by two sources belongs to the first one.
@@ -246,7 +248,7 @@ static void PublishAudioSources(const std::wstring& scene, const std::vector<Obs
     ClipsEngine::SetStateFacts(L"obs-audio-source", sourceFacts);
 }
 
-// Gives the CLIPS rules the sources of the current program scene (the ones listed under it in Scenes > Spoken Names:
+// Gives the CLIPS rules the sources of the current program scene (the ones listed under it in Settings > Spoken Names:
 // its sources and groups and the sources inside those groups), so they can be enabled and disabled by name:
 // (obs-scene-item "scene or group" sceneItemId "OBS source name" on|off) for each of them, and
 // (obs-scene-source "OBS source name" "spoken name") for each spoken name (SceneNames::SourceSpokenNames, normalized
@@ -768,6 +770,12 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
             }
         };
         VideoSettings::Initialize(hWnd, g_obs);
+        BrowserSource::Initialize(hWnd, g_obs);
+        g_obs.OnInputChanged = [](const std::string& eventType, const std::wstring& inputName, const std::wstring& newInputName)
+        {
+            if (g_closing) return;
+            BrowserSource::PostInputChanged(eventType, inputName, newInputName);
+        };
         g_obs.OnVideoSources = [](const std::wstring& sceneName, const std::vector<ObsWebSocket::VideoSource>& sources)
         {
             if (g_closing) return;
@@ -840,8 +848,13 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
         });
 
         // CLIPS rules run OBS-Talk actions with (app-action "name"); the work is posted so it runs after the CLIPS run.
+        // The browser actions only send requests to OBS; their results arrive later on the UI thread.
         ClipsEngine::SetAppActionHandler([hWnd](const std::string& action)
         {
+            if (action == "open-browser")
+                return BrowserSource::Open();
+            if (action == "close-browser")
+                return BrowserSource::Close();
             if (action != "show-main-window")
             {
                 LOG_WARN("Unknown app-action \"" + action + "\"");
@@ -909,6 +922,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
             StatusWindow::AddEvent(L"OBS", std::wstring(L"Connection: ") + stateName + (text->empty() ? L"" : L": " + *text));
             UpdateConnectionUi(hWnd);
             SceneNames::OnConnectionChanged(state == ObsWebSocket::ConnectionState::Connected);
+            BrowserSource::OnConnectionChanged(state == ObsWebSocket::ConnectionState::Connected);
             if (state != ObsWebSocket::ConnectionState::Connected)
                 g_pendingToasts.clear();
         }
@@ -984,6 +998,9 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
         break;
     case VideoSettings::WM_APP_VIDEO_TASK:
         VideoSettings::RunPosted(lParam);
+        break;
+    case BrowserSource::WM_APP_BROWSER_TASK:
+        BrowserSource::RunPosted(lParam);
         break;
     case WM_APP_OBS_REQUEST_DONE:
         {
@@ -1083,7 +1100,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
                 AudioSettings::OpenWindow(hWnd);
                 break;
             case IDM_NAME_SCENES:
-                LOG_INFO(L"User opened Scenes > Spoken Names");
+                LOG_INFO(L"User opened Settings > Spoken Names");
                 SceneNames::OpenWindow(hWnd);
                 break;
             case IDM_SHOW_STATUS:
@@ -1182,6 +1199,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
         AudioSettings::Shutdown();
         SceneNames::Shutdown();
         VideoSettings::Shutdown();
+        BrowserSource::Shutdown();
         g_obs.Disconnect();
         ClipsEngine::Shutdown();
         if (g_hFont)

@@ -63,7 +63,7 @@ Say **"OBS"** first. Capital letters and punctuation do not matter, but every wo
 | Play / stop media | "play intro video", "pause the song", "stop all media", "replay the clip" |
 | Bring OBS-Talk to the front | "talk", "show window" |
 
-Scenes and sources are called by their OBS names in lowercase without punctuation ("Mic/Aux" is "mic aux"). You can give them easier spoken names in **Scenes > Spoken Names...**.
+Scenes and sources are called by their OBS names in lowercase without punctuation ("Mic/Aux" is "mic aux"). You can give them easier spoken names in **Settings > Spoken Names...**.
 
 ## Customizing commands
 

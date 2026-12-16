@@ -142,6 +142,7 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClInclude Include="AudioSettings.h" />
+    <ClInclude Include="BrowserSource.h" />
     <ClInclude Include="ClipsEngine.h" />
     <ClInclude Include="clips\obstalk_bridge.h" />
     <ClInclude Include="framework.h" />
@@ -164,6 +165,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="AudioSettings.cpp" />
+    <ClCompile Include="BrowserSource.cpp" />
     <ClCompile Include="ClipsEngine.cpp" />
     <ClCompile Include="clips\*.c">
       <CompileAs>CompileAsC</CompileAs>
