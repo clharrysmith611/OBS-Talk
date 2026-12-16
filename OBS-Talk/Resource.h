@@ -13,7 +13,6 @@
 #define IDI_SMALL				108
 #define IDC_OBSTALK			109
 #define IDC_MYICON				2
-#define IDC_RECORD_STATUS		1006
 #define IDC_MIC_COMBO			1009
 #define IDC_MIC_REFRESH			1010
 #define IDC_STATUS_BAR			1011

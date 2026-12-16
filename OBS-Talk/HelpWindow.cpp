@@ -60,6 +60,7 @@ namespace
 OBS-Talk lets you control OBS Studio with your voice. Say **"OBS start recording"**, **"OBS go live"** or **"OBS switch to game"** and OBS-Talk tells OBS to do it, so your hands can stay on your game, instrument or keyboard.
 ## What you can do
 - Start, stop and toggle recording and streaming by voice. See [[Recording Commands]] and [[Streaming Commands]].
+- Turn studio mode on, off or toggle it, such as **"OBS turn on studio mode"**. See [[Studio Mode Commands]].
 - Switch OBS scenes by saying their names. See [[Scene Commands]] and [[Spoken Names]].
 - Mute and unmute the audio sources of the current scene by name, such as **"OBS mute mic"**. See [[Audio Commands]].
 - Enable (show) and disable (hide) the sources of the current scene by name, such as **"OBS hide camera"**. See [[Source Commands]].
@@ -82,7 +83,7 @@ Choose a topic on the left, or type in the search box to list only the topics th
 2. Start OBS-Talk. It turns on the OBS WebSocket server for you, starts OBS if it is not running and connects to it. The status bar at the bottom of the main window shows each step; **Connected to OBS at 127.0.0.1:4455** means it is ready. See [[Automatic Connection]].
 3. If the status bar says **Close and reopen OBS so it loads OBS-Talk's WebSocket settings**, close OBS and start it again. OBS-Talk connects by itself.
 4. Check the microphone in **Settings > Microphone...**. The **Input level** meter moves when you speak. Choose another microphone there if needed and click **Save**. See [[Microphone]].
-5. Say **"OBS start recording"**. OBS starts recording and the main window shows the new recording state. Say **"OBS stop recording"** to stop.
+5. Say **"OBS start recording"**. OBS starts recording. Say **"OBS stop recording"** to stop.
 6. Optional: turn on **View > Toast Successful Commands** to see a short confirmation each time a command works.
 > **Tip:** Every command starts with the wake word **"OBS"**. Without it, OBS-Talk ignores what you say, so normal talking never controls OBS by accident. See [[The Wake Word]].
 )HELP", nullptr },
@@ -98,7 +99,7 @@ OBS-Talk has three parts that work together:
 3. OBS-Talk removes the wake word and gives the rules the fact `(speech-heard "turn off recording")`.
 4. The rule `speech-to-command` looks the phrase up in the phrase table and finds that "turn off recording" means the command `stop-recording`.
 5. The rule `stop-recording` sends OBS the request `StopRecord` (another rule says "OBS is not recording" instead when OBS is not recording).
-6. OBS stops recording and reports it. The main window shows the new state and, if toasts are on, **Recording Stopped** appears on screen.
+6. OBS stops recording and reports it. The **Recording** line of the [[Status Window]] shows the new state and, if toasts are on, **Recording Stopped** appears on screen.
 A phrase must match a whole entry in the phrase table (capital letters and punctuation do not matter). A command never fires just because its words are part of a longer sentence.
 ## Learn more
 - [[Speech Commands]] lists what you can say.
@@ -136,9 +137,9 @@ Step-by-step guides for common jobs:
 )HELP", nullptr },
 
 	{ 1, L"Recording Hands-Free", LR"HELP(
-1. Make sure the main window shows that OBS-Talk is connected (the **Recording:** line shows the recording state rather than "Not connected to OBS").
+1. Make sure the status bar of the main window says **Connected to OBS**.
 2. Say **"OBS start recording"** (or "OBS begin recording", "OBS turn on recording" and so on; see [[Recording Commands]]).
-3. Check that recording started: the **Recording:** line in the main window changes, OBS shows its recording indicator, and with toasts on **Recording Started** appears briefly.
+3. Check that recording started: OBS shows its recording indicator, the **Recording** line of the [[Status Window]] (**View > Show Status**) says **On**, and with toasts on **Recording Started** appears briefly.
 4. Say **"OBS stop recording"** when you are done. OBS saves the file to the recording path set in OBS (**Settings > Output** in OBS).
 > **Tip:** If you capture your whole display in OBS, the toast is recorded too. Turn toasts off (**View > Toast Successful Commands**) or capture a window instead of the display.
 > **Tip:** Want "OBS pause recording"? It is not built in, but [[Adding Your Own Voice Command]] shows how to add it in a few minutes.
@@ -309,6 +310,7 @@ Every command is the wake word **"OBS"** followed by a phrase, for example **"OB
 - [[The Wake Word]]: how to say "OBS" and the forms OBS-Talk accepts.
 - [[Recording Commands]]: start, stop and toggle recording.
 - [[Streaming Commands]]: start, stop and toggle streaming.
+- [[Studio Mode Commands]]: turn studio mode on, off or toggle it.
 - [[Scene Commands]]: switch to a scene by name.
 - [[Audio Commands]]: mute and unmute an audio source of the current scene by name.
 - [[Source Commands]]: enable (show) and disable (hide) a source of the current scene by name.
@@ -320,7 +322,7 @@ Every command is the wake word **"OBS"** followed by a phrase, for example **"OB
 - [[Tips for Reliable Recognition]]: get better results.
 Capital letters and punctuation do not matter, but every word of the phrase must match. The phrases are rules you can change or add to; see [[Adding Your Own Voice Command]] and [[Changing What a Command Does]].
 ## What you see after a command
-- The main window and OBS show the new recording or streaming state.
+- OBS and the [[Status Window]] show the new recording or streaming state.
 - With **View > Toast Successful Commands** on, a short confirmation appears once OBS reports success. See [[Command Toasts]].
 - The live view of the [[CLIPS Rules Window]] and the Activity list of the [[Status Window]] show the phrase, the command and messages such as "Starting the recording", "OBS is already recording" or "Cannot start recording: not connected to OBS".
 )HELP", nullptr },
@@ -415,6 +417,39 @@ So that a misheard command or a stray click never ends your recording or stream 
 - The same question is asked for stops sent by your own rules and by the [[CLIPS Console]], for example `(obs-request "StopRecord")`.
 - Nothing is asked when OBS-Talk is not connected to OBS, or when OBS is not recording or streaming.
 - The [[Status Window]] shows the question and your answer in **OBS > Stop confirmation**.
+)HELP", nullptr },
+
+	{ 1, L"Studio Mode Commands", LR"HELP(
+Say **"OBS"** and then one of these phrases. In studio mode OBS shows a Preview next to the Program, so you can set up a scene before your viewers see it.
+## Turn studio mode on
+OBS turns studio mode on (request `SetStudioModeEnabled` with `{"studioModeEnabled": true}`). If OBS is already in studio mode, nothing is sent and the message is "OBS is already in studio mode".
+- turn on studio mode
+- turn on the studio mode
+- turn studio mode on
+- studio mode on
+- enable studio mode
+- start studio mode
+- enter studio mode
+- open studio mode
+## Turn studio mode off
+OBS turns studio mode off (request `SetStudioModeEnabled` with `{"studioModeEnabled": false}`). If OBS is not in studio mode, nothing is sent and the message is "OBS is not in studio mode".
+- turn off studio mode
+- turn off the studio mode
+- turn studio mode off
+- studio mode off
+- disable studio mode
+- stop studio mode
+- end studio mode
+- exit studio mode
+- leave studio mode
+- close studio mode
+## Toggle studio mode
+Turns studio mode on when it is off and off when it is on. OBS has no toggle request, so OBS-Talk uses the studio mode state OBS reports (shown in **OBS > Studio mode** in the [[Status Window]]); when the state is not known yet, it turns studio mode on.
+- toggle studio mode
+- toggle the studio mode
+## Notes
+- When OBS-Talk is not connected to OBS, the message is "Cannot turn studio mode on: not connected to OBS" (or off / "Cannot toggle studio mode").
+- Turning studio mode on or off never changes what your viewers see. With [[Command Toasts]] on, the toast is **Studio Mode On** or **Studio Mode Off**.
 )HELP", nullptr },
 
 	{ 1, L"Scene Commands", LR"HELP(
@@ -704,7 +739,7 @@ This list is read from the running rules engine each time you open this topic, s
 )HELP", nullptr },
 	{ 0, L"Windows and Menus", LR"HELP(
 OBS-Talk is one main window with a few more windows you open from its menus:
-- [[Main Window]]: the version, the connection and the recording state.
+- [[Main Window]]: the version and the connection.
 - [[Menu Reference]]: every menu command.
 - [[Microphone]]: choose the microphone OBS-Talk listens to and its [[Noise Reduction]].
 - [[Spoken Names]]: the names you say to switch scenes, mute sources and enable or disable sources.
@@ -719,7 +754,6 @@ OBS-Talk is one main window with a few more windows you open from its menus:
 The main window opens when OBS-Talk starts. Closing it exits OBS-Talk.
 - **Version** at the top, in large text, is the version of OBS-Talk you are running.
 - **Last updated** below it is the date this version of OBS-Talk was installed or updated on this computer.
-- **Recording:** shows whether OBS is recording. Before OBS is connected it says **Not connected to OBS**, and while OBS is still starting it says **Waiting for OBS to finish starting...**. Say **"OBS start recording"** or **"OBS stop recording"** to change it (see [[Recording Commands]]).
 - The **status bar** at the bottom shows the connection to OBS: what OBS-Talk is doing, or why it cannot connect. See [[Connection Messages]].
 - Open the [[CLIPS Rules Window]] with **Settings > CLIPS Rules...**.
 - Say **"OBS talk"** (or "OBS on top", "OBS bring to the foreground" and more) to restore this window and bring it to the front. See [[Window Commands]].
@@ -836,6 +870,7 @@ Open it with **View > Show Status**. It stays on top of other windows, so you ca
 ## OBS
 - **Connection**, **Status**: the connection to OBS.
 - **Recording**, **Streaming**: the state OBS reports.
+- **Studio mode**: whether OBS is in studio mode (see [[Studio Mode Commands]]).
 - **Last request**, **Last error**: the last request sent to OBS and the last error OBS returned.
 - **Stop confirmation**: the last "Are you sure?" question before stopping recording or streaming and your answer (see [[Confirming a Stop]]).
 ## Speech
@@ -1001,6 +1036,7 @@ See [[Facts and Functions Reference]] for what OBS-Talk provides, and the CLIPS 
 - `(speech-heard "words")`: each phrase heard after the wake word, without it. Lowercase letters, digits and apostrophes, single spaces: "OBS, Start Recording!" becomes "start recording".
 - `(obs-recording on)` or `(obs-recording off)`: the recording state. Absent while not connected.
 - `(obs-streaming on)` or `(obs-streaming off)`: the streaming state. Absent while not connected.
+- `(obs-studio-mode on)` or `(obs-studio-mode off)`: whether OBS is in studio mode. Absent while not connected. See [[Studio Mode Commands]].
 - `(obs-current-scene "Scene")`: the scene OBS is showing. Absent while not connected.
 - `(obs-scene "Scene" "spoken name")`: one fact for each spoken name of each scene (see [[Spoken Names]]), written like speech-heard.
 - `(obs-audio-source "Source" "spoken name")`: one fact for each spoken name of each audio source in the current scene and each global audio device (see [[Audio Commands]] and [[Spoken Names]]). Absent while not connected.
@@ -1391,7 +1427,7 @@ Inside a line: `**bold**`, a pair of backquotes for code, `[[Topic Title]]` or `
 			const auto groups = Group(rows);
 			for (const auto& [command, phrases] : groups)
 				m += L"- **" + Escape(command) + L"**: " + QuotedList(phrases) + L"\n";
-			m += L"Commands with their own rules are described in [[Recording Commands]], [[Streaming Commands]], [[Media Commands]], [[Browser Commands]] and [[Window Commands]]; the others come from your own rules.\n";
+			m += L"Commands with their own rules are described in [[Recording Commands]], [[Streaming Commands]], [[Studio Mode Commands]], [[Media Commands]], [[Browser Commands]] and [[Window Commands]]; the others come from your own rules.\n";
 		}
 
 		m += L"## Scenes\n";

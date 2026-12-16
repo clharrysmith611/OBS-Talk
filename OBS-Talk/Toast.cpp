@@ -236,6 +236,13 @@ std::wstring CommandText(const std::string& requestType, const std::string& json
 			return kCheckMark + (L"Scene: " + FromUtf8(data["sceneName"].get<std::string>()));
 		return kCheckMark + std::wstring(L"Scene Changed");
 	}
+	if (requestType == "SetStudioModeEnabled")
+	{
+		const nlohmann::json data = nlohmann::json::parse(jsonData, nullptr, false);
+		const bool enabled = data.is_object() && data.contains("studioModeEnabled") && data["studioModeEnabled"].is_boolean() &&
+			data["studioModeEnabled"].get<bool>();
+		return kCheckMark + std::wstring(enabled ? L"Studio Mode On" : L"Studio Mode Off");
+	}
 	if (requestType == "SetInputMute")
 	{
 		const nlohmann::json data = nlohmann::json::parse(jsonData, nullptr, false);

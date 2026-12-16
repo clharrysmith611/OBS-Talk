@@ -38,6 +38,7 @@ namespace
 		{ L"OBS",    L"Status",          L"Starting..." },
 		{ L"OBS",    L"Recording",       L"Unknown (not connected)" },
 		{ L"OBS",    L"Streaming",       L"Unknown (not connected)" },
+		{ L"OBS",    L"Studio mode",     L"Unknown (not connected)" },
 		{ L"OBS",    L"Last request",    L"(none)" },
 		{ L"OBS",    L"Stop confirmation", L"(none)" },
 		{ L"OBS",    L"Last error",      L"(none)" },

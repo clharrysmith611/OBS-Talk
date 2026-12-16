@@ -34,6 +34,8 @@ public:
 	std::function<void(ConnectionState, const std::wstring& message)> OnConnectionChanged;
 	std::function<void(bool active, const std::wstring& outputState)> OnRecordStateChanged;
 	std::function<void(bool active)> OnStreamStateChanged;
+	// Whether OBS is in studio mode: from GetStudioModeEnabled and the StudioModeStateChanged event.
+	std::function<void(bool enabled)> OnStudioModeChanged;
 	std::function<void(const std::string& requestType, const std::wstring& error)> OnRequestFailed;
 	// Every request response from OBS, with the requestId given by SendRequest and whether OBS reports success.
 	std::function<void(const std::string& requestId, bool succeeded)> OnRequestCompleted;
@@ -125,6 +127,7 @@ public:
 	bool ToggleRecord() { return SendRequest("ToggleRecord"); }
 	bool GetRecordStatus() { return SendRequest("GetRecordStatus"); }
 	bool GetStreamStatus() { return SendRequest("GetStreamStatus"); }
+	bool GetStudioModeEnabled() { return SendRequest("GetStudioModeEnabled"); }
 	bool GetSceneList() { return SendRequest("GetSceneList"); }
 
 private:

@@ -53,6 +53,7 @@
 #define WM_APP_OBS_MEDIA_SOURCES    (WM_APP + 16)   // lParam is a heap-allocated MediaSourcesUpdate
 // WM_APP + 17 is VideoSettings::WM_APP_VIDEO_TASK.
 // WM_APP + 18 is BrowserSource::WM_APP_BROWSER_TASK.
+#define WM_APP_OBS_STUDIO_MODE      (WM_APP + 19)   // wParam = studio mode enabled (0/1); no lParam payload
 
 constexpr UINT_PTR ObsStatusTimer = 1;
 
@@ -66,7 +67,7 @@ HFONT g_hFont = nullptr;
 HFONT g_hVersionFont = nullptr;                 // large text of the version number in the main window
 HFONT g_hUpdatedFont = nullptr;                 // slightly smaller text of the last-updated date below it
 constexpr int MainClientWidth = 410;            // client size of the main window without the status bar
-constexpr int MainClientHeight = 120;
+constexpr int MainClientHeight = 88;
 ObsWebSocket g_obs;
 SpeechRecognizer g_speech;
 std::atomic<bool> g_closing{ false };
@@ -712,6 +713,12 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
             if (!PostMessageW(hWnd, WM_APP_OBS_STREAMING, active ? 1 : 0, 0))
                 LOG_WARN(L"Posting the streaming state to the main window failed: " + Logger::Win32Error(GetLastError()));
         };
+        g_obs.OnStudioModeChanged = [hWnd](bool enabled)
+        {
+            if (g_closing) return;
+            if (!PostMessageW(hWnd, WM_APP_OBS_STUDIO_MODE, enabled ? 1 : 0, 0))
+                LOG_WARN(L"Posting the studio mode state to the main window failed: " + Logger::Win32Error(GetLastError()));
+        };
         g_obs.OnRequestFailed = [hWnd](const std::string& requestType, const std::wstring& error)
         {
             if (g_closing) return;
@@ -1023,7 +1030,6 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
     case WM_APP_OBS_RECORDING:
         {
             std::unique_ptr<std::wstring> state(reinterpret_cast<std::wstring*>(lParam));
-            SetDlgItemTextW(hWnd, IDC_RECORD_STATUS, state->c_str());
             g_recordingActive = wParam != 0;
             StatusWindow::SetValue(L"OBS", L"Recording", (wParam ? L"On: " : L"Off: ") + *state);
             StatusWindow::AddEvent(L"OBS", L"Recording " + std::wstring(wParam ? L"on" : L"off") + L": " + *state);
@@ -1035,6 +1041,11 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
         StatusWindow::SetValue(L"OBS", L"Streaming", wParam ? L"On" : L"Off");
         StatusWindow::AddEvent(L"OBS", wParam ? L"Streaming on" : L"Streaming off");
         ClipsEngine::SetStateFact(L"obs-streaming", wParam ? L"(obs-streaming on)" : L"(obs-streaming off)");
+        break;
+    case WM_APP_OBS_STUDIO_MODE:
+        StatusWindow::SetValue(L"OBS", L"Studio mode", wParam ? L"On" : L"Off");
+        StatusWindow::AddEvent(L"OBS", wParam ? L"Studio mode on" : L"Studio mode off");
+        ClipsEngine::SetStateFact(L"obs-studio-mode", wParam ? L"(obs-studio-mode on)" : L"(obs-studio-mode off)");
         break;
     case WM_APP_SPEECH_RECOGNIZED:
         {
@@ -1062,15 +1073,13 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
                 break;
             }
             // OBS accepts connections before it finishes starting; ask again until it is ready.
-            if ((text->rfind(L"GetRecordStatus ", 0) == 0 || text->rfind(L"GetStreamStatus ", 0) == 0) &&
+            if ((text->rfind(L"GetRecordStatus ", 0) == 0 || text->rfind(L"GetStreamStatus ", 0) == 0 ||
+                 text->rfind(L"GetStudioModeEnabled ", 0) == 0) &&
                 text->find(L"(code 207)") != std::wstring::npos)
             {
                 LOG_INFO(L"OBS is still starting (code 207); asking for the record and stream status again in 1 second");
-                SetDlgItemTextW(hWnd, IDC_RECORD_STATUS, L"Waiting for OBS to finish starting...");
                 SetTimer(hWnd, ObsStatusTimer, 1000, nullptr);
-                break;
             }
-            SetDlgItemTextW(hWnd, IDC_RECORD_STATUS, text->c_str());
         }
         break;
     case Updater::WM_APP_UPDATE_CHECKED:
@@ -1080,9 +1089,10 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
         if (wParam == ObsStatusTimer)
         {
             KillTimer(hWnd, ObsStatusTimer);
-            LOG_DEBUG(L"Asking OBS for the record and stream status again");
+            LOG_DEBUG(L"Asking OBS for the record, stream and studio mode status again");
             g_obs.GetRecordStatus();
             g_obs.GetStreamStatus();
+            g_obs.GetStudioModeEnabled();
         }
         break;
     case WM_SIZE:
@@ -1275,9 +1285,6 @@ void CreateControls(HWND hWnd)
     add(L"STATIC", LastUpdatedText().c_str(), SS_NOPREFIX | SS_ENDELLIPSIS, 0, 15, 50, 380, 26, IDC_UPDATED_TEXT,
         g_hUpdatedFont ? g_hUpdatedFont : g_hFont);
 
-    add(L"STATIC", L"Recording:", 0, 0, 15, 88, 70, 20, IDC_STATIC, g_hFont);
-    add(L"STATIC", L"Not connected to OBS", SS_NOPREFIX | SS_ENDELLIPSIS, 0, 90, 88, 305, 20, IDC_RECORD_STATUS, g_hFont);
-
     // OBS connection progress and errors are shown here by ObsConnection.
     g_hStatus = CreateWindowExW(0, STATUSCLASSNAMEW, L"Starting...", WS_CHILD | WS_VISIBLE | SBARS_SIZEGRIP,
         0, 0, 0, 0, hWnd, (HMENU)(INT_PTR)IDC_STATUS_BAR, hInst, nullptr);
@@ -1292,9 +1299,9 @@ void UpdateConnectionUi(HWND hWnd)
     {
         g_recordingActive.reset();
         g_streamingActive.reset();
-        SetDlgItemTextW(hWnd, IDC_RECORD_STATUS, L"Not connected to OBS");
         ClipsEngine::SetStateFact(L"obs-recording", L"");
         ClipsEngine::SetStateFact(L"obs-streaming", L"");
+        ClipsEngine::SetStateFact(L"obs-studio-mode", L"");
         ClipsEngine::SetStateFact(L"obs-current-scene", L"");
         g_audioScene.clear();
         g_audioSources.clear();
@@ -1311,6 +1318,7 @@ void UpdateConnectionUi(HWND hWnd)
         VideoSettings::OnConnectionChanged(false);
         StatusWindow::SetValue(L"OBS", L"Recording", L"Unknown (not connected)");
         StatusWindow::SetValue(L"OBS", L"Streaming", L"Unknown (not connected)");
+        StatusWindow::SetValue(L"OBS", L"Studio mode", L"Unknown (not connected)");
         StatusWindow::SetValue(L"Scenes", L"Current scene", L"Unknown (not connected)");
         StatusWindow::SetValue(L"Audio", L"Sources", L"Unknown (not connected)");
         StatusWindow::SetValue(L"Audio", L"Mute by name", L"Waiting for the audio sources from OBS");

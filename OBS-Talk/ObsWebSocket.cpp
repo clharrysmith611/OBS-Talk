@@ -40,6 +40,7 @@ namespace
 	constexpr int EventSubscriptionOutputs = 1 << 6;  // RecordStateChanged, StreamStateChanged, ...
 	constexpr int EventSubscriptionSceneItems = 1 << 7;  // SceneItemCreated, SceneItemRemoved, ...
 	constexpr int EventSubscriptionMediaInputs = 1 << 8;  // MediaInputPlaybackStarted, MediaInputPlaybackEnded, MediaInputActionTriggered
+	constexpr int EventSubscriptionUi = 1 << 10;  // StudioModeStateChanged, ...
 
 	// OBS_SOURCE_CONTROLLABLE_MEDIA in OBS's source output flags (inputKindCaps): the input can be played, paused and stopped.
 	constexpr long long ControllableMediaCap = 1LL << 13;
@@ -477,7 +478,8 @@ void ObsWebSocket::HandleMessage(const json& msg, const std::string& password)
 		json identify = {
 			{ "rpcVersion", RpcVersion },
 			{ "eventSubscriptions", EventSubscriptionConfig | EventSubscriptionScenes | EventSubscriptionInputs |
-									 EventSubscriptionOutputs | EventSubscriptionSceneItems | EventSubscriptionMediaInputs },
+									 EventSubscriptionOutputs | EventSubscriptionSceneItems | EventSubscriptionMediaInputs |
+									 EventSubscriptionUi },
 		};
 		if (d.contains("authentication"))
 		{
@@ -498,6 +500,7 @@ void ObsWebSocket::HandleMessage(const json& msg, const std::string& password)
 		ReportState(ConnectionState::Connected, L"Connected to OBS");
 		GetRecordStatus();
 		GetStreamStatus();
+		GetStudioModeEnabled();
 		break;
 
 	case OpEvent:
@@ -517,6 +520,13 @@ void ObsWebSocket::HandleMessage(const json& msg, const std::string& password)
 			LOG_INFO("Streaming state changed: " + data.value("outputState", std::string("?")));
 			if (OnStreamStateChanged)
 				OnStreamStateChanged(data.value("outputActive", false));
+		}
+		else if (eventType == "StudioModeStateChanged")
+		{
+			const bool enabled = d.value("eventData", json::object()).value("studioModeEnabled", false);
+			LOG_INFO(std::string("Studio mode ") + (enabled ? "enabled" : "disabled"));
+			if (OnStudioModeChanged)
+				OnStudioModeChanged(enabled);
 		}
 		else if (eventType == "CurrentProgramSceneChanged")
 		{
@@ -668,6 +678,13 @@ void ObsWebSocket::HandleMessage(const json& msg, const std::string& password)
 			if (OnStreamStateChanged)
 				OnStreamStateChanged(active);
 		}
+		else if (requestType == "GetStudioModeEnabled")
+		{
+			const bool enabled = data.value("studioModeEnabled", false);
+			LOG_INFO(std::string("Studio mode: ") + (enabled ? "enabled" : "disabled"));
+			if (OnStudioModeChanged)
+				OnStudioModeChanged(enabled);
+		}
 		else if (requestType == "GetSceneList")
 		{
 			// sceneIndex 0 is the bottom scene in OBS's Scenes list; sort so the top scene comes first.
@@ -717,7 +734,8 @@ void ObsWebSocket::HandleMessage(const json& msg, const std::string& password)
 			LOG_DEBUG("Request " + requestType + " (id " + d.value("requestId", std::string("?")) + ") succeeded");
 		if (OnRequestCompleted && d.contains("requestId") && d["requestId"].is_string())
 			OnRequestCompleted(d["requestId"].get<std::string>(), status.value("result", false));
-		// Record and stream state changes arrive through the RecordStateChanged and StreamStateChanged events.
+		// Record, stream and studio mode state changes arrive through the RecordStateChanged, StreamStateChanged and
+		// StudioModeStateChanged events.
 		break;
 	}
 
