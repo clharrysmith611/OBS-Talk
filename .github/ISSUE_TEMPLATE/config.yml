@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: OBS-Talk User Guide
+    url: https://github.com/clharrysmith611/OBS-Talk/blob/main/USER-GUIDE.md
+    about: Setup, every voice command, settings, custom rules, troubleshooting and FAQ.
+  - name: Report a security vulnerability
+    url: https://github.com/clharrysmith611/OBS-Talk/security/advisories/new
+    about: Please report security problems privately, not in a public issue.

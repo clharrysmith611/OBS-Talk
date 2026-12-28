@@ -9,6 +9,7 @@ then it downloads `OBS-Talk.exe`, verifies it against `OBS-Talk.exe.sha256`, rep
 
 1. In `OBS-Talk/Version.h`, raise the version (all four lines), for example `1.0.1`:
    `OBSTALK_VERSION_MAJOR`, `OBSTALK_VERSION_MINOR`, `OBSTALK_VERSION_PATCH`, `OBSTALK_VERSION_STRING`.
+   Add a section for the new version at the top of `CHANGELOG.md`.
 2. Commit and push:
    ```
    git commit -am "Version 1.0.1"

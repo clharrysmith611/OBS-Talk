@@ -18,6 +18,8 @@
 //   - A new user workflow (several steps across windows) gets a topic under "Workflows".
 //   - A new problem a user can run into gets an entry under "Troubleshooting".
 //   - New files or settings go in "Files and Settings"; new shortcuts in "Keyboard Shortcuts".
+//   - Make the same change in the online user guide USER-GUIDE.md (and its search index) and add it to
+//     CHANGELOG.md; update README.md for a new major feature.
 // The markup used by the topics is described above kTopics in HelpWindow.cpp. See also "Help window" in
 // ADDING-COMMANDS.md and the "Keeping This Help Up to Date" topic.
 // =====================================================================================================

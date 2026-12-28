@@ -1,0 +1,39 @@
+name: Phrase or feature request
+description: Suggest a new voice command, another wording for a command, or a new feature.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Tip: you can add phrases and commands yourself right away; see [Adding your own voice command](https://github.com/clharrysmith611/OBS-Talk/blob/main/USER-GUIDE.md#adding-your-own-voice-command).
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What kind of request?
+      options:
+        - Another wording for an existing command
+        - A new voice command
+        - A wake word mishearing ("OBS" heard as something else)
+        - A new feature or setting
+        - Documentation
+    validations:
+      required: true
+  - type: textarea
+    id: phrase
+    attributes:
+      label: What would you say, and what should happen?
+      placeholder: |
+        "OBS save replay" should save the replay buffer (request SaveReplayBuffer).
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why is it useful?
+      description: How you use OBS and why this would help.
+  - type: textarea
+    id: rule
+    attributes:
+      label: CLIPS rule (optional)
+      description: If you already wrote a rule that does it, paste it here.
+      render: clips

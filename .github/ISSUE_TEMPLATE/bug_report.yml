@@ -1,0 +1,74 @@
+name: Bug report
+description: Something in OBS-Talk doesn't work as described in the User Guide.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Please check the [troubleshooting guide](https://github.com/clharrysmith611/OBS-Talk/blob/main/USER-GUIDE.md#troubleshooting) first.
+        Security problems: please use [private reporting](https://github.com/clharrysmith611/OBS-Talk/security/advisories/new) instead.
+  - type: input
+    id: version
+    attributes:
+      label: OBS-Talk version
+      description: Shown at the top of the OBS-Talk main window.
+      placeholder: "1.0.21"
+    validations:
+      required: true
+  - type: input
+    id: obs-version
+    attributes:
+      label: OBS Studio version
+      placeholder: "31.0.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: windows
+    attributes:
+      label: Windows version
+      options:
+        - Windows 11
+        - Windows 10
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Speech recognition / microphone / noise reduction
+        - Connecting to OBS
+        - Recording or streaming commands
+        - Scene commands / spoken names
+        - Audio (mute / unmute) commands
+        - Source (show / hide) commands
+        - Media commands
+        - Video settings commands
+        - Browser commands
+        - Studio mode commands
+        - CLIPS rules / console
+        - Status window / toasts / help
+        - Installer / updates / uninstall
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you said or did, what you expected, and what happened instead.
+      placeholder: |
+        I said "OBS mute mic". I expected the Mic/Aux source to be muted, but nothing happened.
+    validations:
+      required: true
+  - type: input
+    id: last-heard
+    attributes:
+      label: Speech > Last heard (Status window)
+      description: For speech problems, open View > Show Status and copy what Windows heard.
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: Help > Copy Log to Clipboard, then paste here. The log never contains passwords, but check it before posting.
+      render: text

@@ -9,7 +9,8 @@ Status). Decide what a user or developer would want to watch while it runs and a
 
 **Every new or changed feature, command, phrase, window, menu item, setting, file or shortcut must be documented in
 the Help window** (Help > OBS-Talk Help, F1) in the same change: the topics in `kTopics` in
-`OBS-Talk\HelpWindow.cpp`. See [Help window](#help-window-help--obs-talk-help) below.
+`OBS-Talk\HelpWindow.cpp`. See [Help window](#help-window-help--obs-talk-help) below. Make the same change in the
+online [User Guide](USER-GUIDE.md) (including its search index) and add it to [CHANGELOG.md](CHANGELOG.md).
 
 ## How a speech command flows
 
@@ -164,6 +165,9 @@ Usually only `DefaultRuleConstructs()` changes; no C++ logic is needed.
 11. **Help**: add the command, every phrase, what it does in OBS and its guards to the matching `... Commands` topic
    in `kTopics` (`OBS-Talk\HelpWindow.cpp`), or a new topic under "Speech Commands" for a new area, and update
    [Current speech commands](#current-speech-commands) below. See [Help window](#help-window-help--obs-talk-help).
+12. **User Guide and changelog**: add the phrases to the matching section of
+   [Voice command reference](USER-GUIDE.md#voice-command-reference) in `USER-GUIDE.md` (and the search index), and
+   add the change to `CHANGELOG.md`.
 
 ## Checklist: a command that needs something new in C++
 
@@ -327,5 +331,5 @@ Say the wake word first, e.g. "OBS start recording".
 | `close-browser` | close browser, close the browser, close google | none directly: `(app-action "close-browser")` sends `RemoveInput` for "OBS-Talk Browser" ("The browser is not open" in the Status window when it does not exist) |
 | `talk` | talk, talk to me, foreground, to the foreground, bring to foreground, bring to the foreground, bring to front, bring to the front, bring forward, come to the front, come forward, on top, bring to top, bring to the top, show yourself, show window, show the window, show main window, show the main window, open window, open the window, restore window, restore the window, pop up, wake up | none: `(app-action "show-main-window")` restores the OBS-Talk main window, brings it to the front and focuses it (flashes the taskbar button when Windows refuses) |
 
-Keep this table and the Recording, Streaming, Studio Mode, Scene, Audio, Source, Media, Video, Browser and Window Commands topics in the Help window (`kTopics` in
-`OBS-Talk\HelpWindow.cpp`) up to date when you add or change commands.
+Keep this table, the Recording, Streaming, Studio Mode, Scene, Audio, Source, Media, Video, Browser and Window Commands topics in the Help window (`kTopics` in
+`OBS-Talk\HelpWindow.cpp`) and the [Voice command reference](USER-GUIDE.md#voice-command-reference) in `USER-GUIDE.md` up to date when you add or change commands.

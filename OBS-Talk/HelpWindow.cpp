@@ -76,6 +76,7 @@ OBS-Talk lets you control OBS Studio with your voice. Say **"OBS start recording
 - Something not working? See [[Troubleshooting]].
 ## Using this help
 Choose a topic on the left, or type in the search box to list only the topics that contain your words. Blue underlined text is a link. Press **F1** in any OBS-Talk window to open the help for that window. See [[The Help Window]].
+The same guide is online, to read in a web browser or print: https://github.com/clharrysmith611/OBS-Talk/blob/main/USER-GUIDE.md
 )HELP", nullptr },
 
 	{ 1, L"Quick Start", LR"HELP(
@@ -1323,7 +1324,8 @@ This topic is for people who change OBS-Talk.
 5. New message in the status bar, Status window or rules output: add it to [[Connection Messages]], [[Troubleshooting]] or the command's topic.
 6. New fact, function or default rule: update [[Facts and Functions Reference]], and the AI instructions at the top of the default rules.
 7. Search the help for the old wording of anything you changed and fix every topic that mentions it.
-8. Build, open **Help > OBS-Talk Help**, read the new topics and click every new link. A link to a missing title is logged as a warning.
+8. Make the same change in the online user guide, `USER-GUIDE.md` in the repository (and its search index), and add it to `CHANGELOG.md`. Update `README.md` for a new major feature.
+9. Build, open **Help > OBS-Talk Help**, read the new topics and click every new link. A link to a missing title is logged as a warning.
 ## Markup
 Each line of a body is one paragraph:
 
